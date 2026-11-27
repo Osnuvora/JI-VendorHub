@@ -41,7 +41,6 @@ const INVITATION: Record<InvitationStatusValue, Style> = {
 };
 
 const BID_STATE: Record<VendorBidState, Style> = {
-  INVITATION_RECEIVED: style("Invitation received", "info"),
   BID_NOT_SUBMITTED: style("Bid not submitted", "warning"),
   BID_SUBMITTED: style("Bid submitted", "success"),
   BID_UPDATED: style("Bid updated", "success"),

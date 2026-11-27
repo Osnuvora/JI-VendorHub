@@ -34,10 +34,10 @@ export async function activeAdminIds(tx: Tx): Promise<string[]> {
   return admins.map((a) => a.id);
 }
 
-/** User ids of vendors holding a live (non-withdrawn) invitation to a tender. */
-export async function invitedVendorUsers(tx: Tx, tenderId: string) {
-  const rows = await tx.tenderInvitation.findMany({
-    where: { tenderId, status: { not: "WITHDRAWN" } },
+/** User ids of vendors who submitted a bid on a tender (tender participants). */
+export async function bidderVendorUsers(tx: Tx, tenderId: string) {
+  const rows = await tx.bid.findMany({
+    where: { tenderId, versionCount: { gt: 0 } },
     select: { vendorId: true, vendor: { select: { userId: true } } },
   });
   return rows.map((r) => ({ vendorId: r.vendorId, userId: r.vendor.userId }));

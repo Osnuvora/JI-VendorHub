@@ -14,7 +14,7 @@ import {
 import { idField } from "@/lib/validations/common";
 import { ActionError, isUniqueViolation, parseInput, runAction } from "@/server/action-utils";
 import { recordAudit } from "@/server/audit";
-import { createNotifications, invitedVendorUsers } from "@/server/notifications/core";
+import { createNotifications, bidderVendorUsers } from "@/server/notifications/core";
 import { ensureDueTendersClosed } from "@/server/tenders/closure";
 import type { ActionResult } from "@/types";
 
@@ -148,24 +148,18 @@ export async function awardTenderAction(tenderId: string, input: AwardTenderInpu
           tx,
         );
 
-        // Outcome notifications — no competing names or prices.
-        const bidders = new Set(
-          (await tx.bid.findMany({ where: { tenderId: id, versionCount: { gt: 0 } }, select: { vendorId: true } })).map((b) => b.vendorId),
-        );
-        const invited = await invitedVendorUsers(tx, id);
+        // Outcome notifications to every bidder — no competing names or prices.
+        const bidders = await bidderVendorUsers(tx, id);
         const label = `${tender.referenceNumber} — ${tender.title}`;
         await createNotifications(
           tx,
-          invited.map((v) => {
+          bidders.map((v) => {
             const href = `/vendor/tenders/${id}`;
             const dedupeKey = `award:${id}:${v.userId}`;
             if (v.vendorId === bid.vendor.id) {
               return { userId: v.userId, type: "AWARDED" as const, title: "Congratulations — tender awarded", body: `Your bid for ${label} has been selected. The procurement office will contact you with next steps.`, href, dedupeKey };
             }
-            if (bidders.has(v.vendorId)) {
-              return { userId: v.userId, type: "NOT_SELECTED" as const, title: "Tender outcome", body: `Thank you for bidding on ${label}. Your bid was not selected on this occasion.`, href, dedupeKey };
-            }
-            return { userId: v.userId, type: "TENDER_CONCLUDED" as const, title: "Tender concluded", body: `The procurement process for ${label} has been concluded.`, href, dedupeKey };
+            return { userId: v.userId, type: "NOT_SELECTED" as const, title: "Tender outcome", body: `Thank you for bidding on ${label}. Your bid was not selected on this occasion.`, href, dedupeKey };
           }),
         );
       });
@@ -175,6 +169,6 @@ export async function awardTenderAction(tenderId: string, input: AwardTenderInpu
     }
 
     refresh();
-    return { ok: true, message: "Tender awarded. Invited vendors have been notified." };
+    return { ok: true, message: "Tender awarded. All bidders have been notified." };
   });
 }

@@ -9,7 +9,7 @@ import { BidStateBadge, CategoryChip } from "@/components/shared/status-badge";
 import { requireVendor } from "@/lib/auth/dal";
 import { formatDateTime } from "@/lib/datetime";
 import { cn } from "@/lib/utils";
-import { listVendorInvitedTenders, type VendorTenderListItemDTO } from "@/server/bids/vendor-queries";
+import { listVendorTenders, type VendorTenderListItemDTO } from "@/server/bids/vendor-queries";
 import { getDbNow } from "@/server/clock";
 import { ensureDueTendersClosed } from "@/server/tenders/closure";
 
@@ -39,7 +39,7 @@ export default async function VendorTendersPage() {
 
   await ensureDueTendersClosed();
   const now = await getDbNow();
-  const tenders = await listVendorInvitedTenders(vendor.vendorProfileId, now);
+  const tenders = await listVendorTenders(vendor.vendorProfileId, now);
   const open = tenders.filter((t) => t.tenderStatus === "PUBLISHED");
   const past = tenders.filter((t) => t.tenderStatus !== "PUBLISHED");
 
@@ -47,7 +47,7 @@ export default async function VendorTendersPage() {
     <>
       <PageHeader
         title="My tenders"
-        description="Tenders you have been invited to. Submit and revise your sealed bid until the deadline."
+        description="All open tenders from JI District Central. Submit and revise your sealed bid until the deadline."
       />
 
       <div className="mb-6 flex items-start gap-3 rounded-xl border border-primary/15 bg-accent/40 px-5 py-4 text-sm">
@@ -63,14 +63,14 @@ export default async function VendorTendersPage() {
         <div className="rounded-xl border bg-card shadow-card">
           <EmptyState
             icon={FileText}
-            title="No invitations yet"
-            description="When the procurement office invites you to a tender, it will appear here and you will receive a notification."
+            title="No open tenders right now"
+            description="New tenders appear here as soon as the procurement office publishes them."
           />
         </div>
       ) : (
         <div className="space-y-10">
           <TenderGroup title="Open for bidding" items={open} now={now} empty="No tenders are currently open for your bid." />
-          {past.length ? <TenderGroup title="Closed and past tenders" items={past} now={now} /> : null}
+          {past.length ? <TenderGroup title="Your past bids" items={past} now={now} /> : null}
         </div>
       )}
     </>

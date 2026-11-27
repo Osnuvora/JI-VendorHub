@@ -310,7 +310,9 @@ model TenderDocument {
 // Sealed bidding (Phase 2)
 // ---------------------------------------------------------------------------
 
-/// A vendor invited to bid on a tender. Only invited vendors may bid.
+/// LEGACY — no longer used for access control. Invitations from the original
+/// invitation-only model, kept read-only to preserve history. Every approved,
+/// active vendor may now view and bid on published, open tenders.
 model TenderInvitation {
   id            String           @id @default(cuid())
   tenderId      String
@@ -340,18 +342,19 @@ model Bid {
   id               String   @id @default(cuid())
   tenderId         String
   vendorId         String
-  invitationId     String   @unique
+  /// Legacy: set only for bids placed under the old invitation-only model.
+  invitationId     String?  @unique
   currentVersionId String?  @unique
   versionCount     Int      @default(0)
   firstSubmittedAt DateTime
   lastSubmittedAt  DateTime
   createdAt        DateTime @default(now())
 
-  tender         Tender           @relation(fields: [tenderId], references: [id], onDelete: Restrict)
-  vendor         VendorProfile    @relation(fields: [vendorId], references: [id], onDelete: Restrict)
-  invitation     TenderInvitation @relation(fields: [invitationId], references: [id], onDelete: Restrict)
-  currentVersion BidVersion?      @relation("BidCurrentVersion", fields: [currentVersionId], references: [id], onDelete: Restrict)
-  versions       BidVersion[]     @relation("BidVersions")
+  tender         Tender            @relation(fields: [tenderId], references: [id], onDelete: Restrict)
+  vendor         VendorProfile     @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  invitation     TenderInvitation? @relation(fields: [invitationId], references: [id], onDelete: Restrict)
+  currentVersion BidVersion?       @relation("BidCurrentVersion", fields: [currentVersionId], references: [id], onDelete: Restrict)
+  versions       BidVersion[]      @relation("BidVersions")
   evaluation     BidEvaluation?
   award          TenderAward?
 

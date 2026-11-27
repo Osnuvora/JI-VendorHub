@@ -38,7 +38,7 @@ export default async function TendersPage({ searchParams }: PageProps<"/admin/te
 
   return (
     <>
-      <PageHeader title="Tenders" description="Create and publish tenders, invite vendors, and evaluate sealed bids." actions={newButton} />
+      <PageHeader title="Tenders" description="Create and publish tenders, then evaluate and award sealed bids from approved vendors." actions={newButton} />
 
       <div className="overflow-hidden rounded-xl border bg-card shadow-card">
         <ListToolbar tabs={tabs} placeholder="Search title, reference, location…" />

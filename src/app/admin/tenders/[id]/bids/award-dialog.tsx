@@ -61,7 +61,7 @@ export function AwardDialog({
         <DialogHeader>
           <DialogTitle>Award this tender to {bid.vendorName}?</DialogTitle>
           <DialogDescription>
-            This is final. The selected vendor and all other invited vendors are notified of the outcome. Competing
+            This is final. The selected vendor and every other bidder are notified of the outcome. Competing
             prices are never shown to vendors.
           </DialogDescription>
         </DialogHeader>

@@ -16,7 +16,7 @@ import { db } from "@/lib/db";
 import { bidFormSchema, type BidFormValues } from "@/lib/validations/bid";
 import { getBidComparison } from "@/server/bids/admin-queries";
 import { DEADLINE_PASSED_MESSAGE, submitBid, type BidSubmitter } from "@/server/bids/submission";
-import { getVendorTenderDetail, listVendorInvitedTenders } from "@/server/bids/vendor-queries";
+import { getVendorTenderDetail, listVendorTenders } from "@/server/bids/vendor-queries";
 import { closeDueTenders } from "@/server/tenders/closure-core";
 
 if (/neon\.tech/i.test(process.env.DATABASE_URL ?? "") && process.env.ALLOW_TESTS_ON_NEON !== "1") {
@@ -30,10 +30,13 @@ const HOUR = 3600_000;
 type Vendor = BidSubmitter & { name: string };
 let adminId = "";
 let categoryId = "";
-let alpha: Vendor; // invited, bids
-let beta: Vendor; // invited, bids (competitor)
-let gamma: Vendor; // never invited
-let delta: Vendor; // invited, then suspended
+let alpha: Vendor; // approved, bids
+let beta: Vendor; // approved, bids (competitor)
+let gamma: Vendor; // approved, never invited (open access), bids
+let delta: Vendor; // approved, then suspended
+let pending: Vendor; // PENDING — no access
+let rejected: Vendor; // REJECTED — no access
+let legacy: Vendor; // approved, has a WITHDRAWN legacy invitation — must not be blocked
 let tenderId = "";
 
 const bid = (over: Partial<BidFormValues> = {}): BidFormValues =>
@@ -47,7 +50,7 @@ const bid = (over: Partial<BidFormValues> = {}): BidFormValues =>
     ...over,
   });
 
-async function makeVendor(label: string, status: "APPROVED" | "SUSPENDED" = "APPROVED"): Promise<Vendor> {
+async function makeVendor(label: string, status: "APPROVED" | "SUSPENDED" | "PENDING" | "REJECTED" = "APPROVED"): Promise<Vendor> {
   const user = await db.user.create({
     data: {
       email: `${label}.${tag}@test.local`,
@@ -72,7 +75,7 @@ async function makeVendor(label: string, status: "APPROVED" | "SUSPENDED" = "APP
   return { userId: user.id, vendorProfileId: user.vendorProfile!.id, name: user.vendorProfile!.businessName };
 }
 
-async function makeTender(deadlineMs: number, invite: Vendor[]) {
+async function makeTender(deadlineMs: number, over: Partial<{ status: "DRAFT" | "PUBLISHED"; publicationDate: Date }> = {}) {
   const t = await db.tender.create({
     data: {
       referenceNumber: `T-${tag}-${randomBytes(3).toString("hex")}`.toUpperCase(),
@@ -85,15 +88,13 @@ async function makeTender(deadlineMs: number, invite: Vendor[]) {
       deliveryLocation: "Karachi",
       requiredDeliveryDate: new Date(Date.now() + 30 * 24 * HOUR),
       bidDeadline: new Date(Date.now() + deadlineMs),
-      status: "PUBLISHED",
-      publishedAt: new Date(),
+      status: over.status ?? "PUBLISHED",
+      publishedAt: (over.status ?? "PUBLISHED") === "PUBLISHED" ? new Date() : null,
+      publicationDate: over.publicationDate ?? null,
       createdById: adminId,
     },
     select: { id: true },
   });
-  for (const v of invite) {
-    await db.tenderInvitation.create({ data: { tenderId: t.id, vendorId: v.vendorProfileId, invitedById: adminId } });
-  }
   return t.id;
 }
 
@@ -114,7 +115,15 @@ before(async () => {
   beta = await makeVendor("Beta");
   gamma = await makeVendor("Gamma");
   delta = await makeVendor("Delta");
-  tenderId = await makeTender(HOUR, [alpha, beta, delta]);
+  pending = await makeVendor("Pending", "PENDING");
+  rejected = await makeVendor("Rejected", "REJECTED");
+  legacy = await makeVendor("Legacy");
+  // No invitations: every approved vendor has access.
+  tenderId = await makeTender(HOUR);
+  // Legacy data: a withdrawn invitation from the old model must not block access.
+  await db.tenderInvitation.create({
+    data: { tenderId, vendorId: legacy.vendorProfileId, invitedById: adminId, status: "WITHDRAWN", withdrawnAt: new Date() },
+  });
 });
 
 after(async () => {
@@ -149,8 +158,8 @@ describe("bid submission and revision", () => {
     assert.ok(Math.abs(r.submittedAt.getTime() - before) < 60_000, "timestamp comes from the database clock");
     const stored = await db.bidVersion.findFirstOrThrow({ where: { bid: { tenderId, vendorId: alpha.vendorProfileId } } });
     assert.equal(stored.totalPrice.toFixed(2), "125000.50");
-    const inv = await db.tenderInvitation.findFirstOrThrow({ where: { tenderId, vendorId: alpha.vendorProfileId } });
-    assert.equal(inv.status, "BID_SUBMITTED");
+    const b = await db.bid.findFirstOrThrow({ where: { tenderId, vendorId: alpha.vendorProfileId } });
+    assert.equal(b.invitationId, null, "no invitation required");
   });
 
   test("revision creates version 2 and leaves version 1 unchanged", async () => {
@@ -194,8 +203,36 @@ describe("bid submission and revision", () => {
     assert.equal(r.versionNumber, 1);
   });
 
-  test("non-invited vendor cannot bid", async () => {
-    await assert.rejects(submitBid(gamma, tenderId, bid()), /not available to your account/);
+  test("approved vendor without any invitation can bid", async () => {
+    const r = await submitBid(gamma, tenderId, bid({ totalPrice: "130000" }));
+    assert.equal(r.versionNumber, 1);
+  });
+
+  test("legacy withdrawn invitation does not block an approved vendor", async () => {
+    const r = await submitBid(legacy, tenderId, bid({ totalPrice: "140000" }));
+    assert.equal(r.versionNumber, 1);
+  });
+
+  test("pending and rejected vendors cannot bid", async () => {
+    await assert.rejects(submitBid(pending, tenderId, bid()), /Only approved vendors/);
+    await assert.rejects(submitBid(rejected, tenderId, bid()), /Only approved vendors/);
+  });
+
+  test("inactive user account cannot bid", async () => {
+    const v = await makeVendor("Inactive");
+    await db.user.update({ where: { id: v.userId }, data: { isActive: false } });
+    await assert.rejects(submitBid(v, tenderId, bid()), /Only approved vendors/);
+  });
+
+  test("draft and not-yet-published tenders are not available", async () => {
+    const draft = await makeTender(HOUR, { status: "DRAFT" });
+    await assert.rejects(submitBid(alpha, draft, bid()), /not available to your account/);
+    const scheduled = await makeTender(2 * HOUR, { publicationDate: new Date(Date.now() + HOUR) });
+    await assert.rejects(submitBid(alpha, scheduled, bid()), /not available to your account/);
+    assert.equal(await getVendorTenderDetail(alpha.vendorProfileId, draft), null);
+    assert.equal(await getVendorTenderDetail(alpha.vendorProfileId, scheduled), null);
+    const list = await listVendorTenders(alpha.vendorProfileId);
+    assert.equal(list.some((t) => t.tenderId === draft || t.tenderId === scheduled), false);
   });
 
   test("suspended vendor cannot bid", async () => {
@@ -224,14 +261,24 @@ describe("vendor anonymity (DTOs)", () => {
     }
   });
 
-  test("vendor list shows only own invitations", async () => {
-    const list = await listVendorInvitedTenders(gamma.vendorProfileId);
-    assert.equal(list.some((t) => t.tenderId === tenderId), false);
-    assert.equal(await getVendorTenderDetail(gamma.vendorProfileId, tenderId), null);
+  test("every approved vendor sees open tenders without an invitation", async () => {
+    const fresh = await makeVendor("Fresh");
+    const list = await listVendorTenders(fresh.vendorProfileId);
+    const item = list.find((t) => t.tenderId === tenderId);
+    assert.ok(item, "open tender listed");
+    assert.equal(item.bidState, "BID_NOT_SUBMITTED");
+    const dto = await getVendorTenderDetail(fresh.vendorProfileId, tenderId);
+    assert.equal(dto?.biddingOpen, true);
+    assert.equal(dto?.bid, null, "no other vendor's bid shown");
+    const json = JSON.stringify({ list, dto });
+    for (const secret of [alpha.name, beta.name, gamma.name, "98765.43", "130000"]) assert.ok(!json.includes(secret), `no ${secret}`);
   });
 
-  test("suspended vendor loses access to the tender", async () => {
-    assert.equal(await getVendorTenderDetail(delta.vendorProfileId, tenderId), null);
+  test("pending, rejected and suspended vendors see nothing", async () => {
+    for (const v of [pending, rejected, delta]) {
+      assert.deepEqual(await listVendorTenders(v.vendorProfileId), []);
+      assert.equal(await getVendorTenderDetail(v.vendorProfileId, tenderId), null);
+    }
   });
 });
 
@@ -291,7 +338,7 @@ describe("deadline enforcement and closure", () => {
   test("after closure the comparison is unsealed with the lowest price flagged", async () => {
     const rows = await getBidComparison(tenderId, { sort: "price" });
     assert.ok(rows);
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 4, "alpha, beta, gamma and legacy bid");
     assert.equal(rows[0].vendor.id, beta.vendorProfileId);
     assert.equal(rows[0].isLowest, true);
     assert.equal(rows[0].totalPrice, "98765.43");
@@ -309,7 +356,7 @@ describe("deadline enforcement and closure", () => {
   });
 
   test("bid on a cancelled tender is rejected", async () => {
-    const other = await makeTender(HOUR, [alpha]);
+    const other = await makeTender(HOUR);
     await db.tender.update({ where: { id: other }, data: { status: "CANCELLED", cancelledAt: new Date(), cancellationReason: "test" } });
     await assert.rejects(submitBid(alpha, other, bid()), /cancelled/);
     const dto = await getVendorTenderDetail(alpha.vendorProfileId, other);
@@ -318,7 +365,7 @@ describe("deadline enforcement and closure", () => {
   });
 
   test("deadline exactly now is rejected", async () => {
-    const other = await makeTender(HOUR, [alpha]);
+    const other = await makeTender(HOUR);
     await db.$executeRaw`UPDATE "Tender" SET "bidDeadline" = date_trunc('milliseconds', now() AT TIME ZONE 'UTC') WHERE "id" = ${other}`;
     await assert.rejects(submitBid(alpha, other, bid()), (e: Error) => e.message === DEADLINE_PASSED_MESSAGE);
   });

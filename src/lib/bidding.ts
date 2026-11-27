@@ -1,4 +1,4 @@
-import type { InvitationStatusValue, TenderStatusValue } from "@/lib/constants";
+import type { TenderStatusValue } from "@/lib/constants";
 
 /**
  * Client-safe bidding rules shared by server code and UI. The server always
@@ -25,9 +25,8 @@ export function areBidsUnsealed(status: TenderStatusValue, closedAt: Date | null
   return status === "CLOSED" || status === "AWARDED" || (status === "CANCELLED" && closedAt !== null);
 }
 
-/** Vendor-facing bid state (one value per invited tender). */
+/** Vendor-facing bid state (one value per visible tender). */
 export const VENDOR_BID_STATES = [
-  "INVITATION_RECEIVED",
   "BID_NOT_SUBMITTED",
   "BID_SUBMITTED",
   "BID_UPDATED",
@@ -41,7 +40,6 @@ export type VendorOutcome = "AWARDED" | "NOT_SELECTED" | null;
 
 export function vendorBidState(input: {
   tenderStatus: TenderStatusValue;
-  invitationStatus: InvitationStatusValue;
   versionCount: number;
   outcome: VendorOutcome;
 }): VendorBidState {
@@ -53,7 +51,7 @@ export function vendorBidState(input: {
   }
   if (input.versionCount > 1) return "BID_UPDATED";
   if (input.versionCount === 1) return "BID_SUBMITTED";
-  return input.invitationStatus === "INVITED" ? "INVITATION_RECEIVED" : "BID_NOT_SUBMITTED";
+  return "BID_NOT_SUBMITTED";
 }
 
 export const EVALUATION_CRITERIA = [

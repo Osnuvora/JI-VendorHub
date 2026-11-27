@@ -78,9 +78,10 @@ export async function uploadTenderDocument(
 
 /**
  * Resolve a document the given user may download, or null.
- * Admins: any document. Vendors: only APPROVED vendors holding a live
- * (non-withdrawn) invitation to the tender, and only while the tender is
- * published, closed or awarded and past its publication date.
+ * Admins: any document. Vendors: any APPROVED vendor (status re-read from the
+ * database with every session), only while the tender is published, closed
+ * or awarded and past its publication date. Drafts and cancelled tenders
+ * are never downloadable by vendors.
  */
 export async function findDownloadableDocument(user: SessionUser, documentId: string) {
   const doc = await db.tenderDocument.findUnique({
@@ -100,10 +101,5 @@ export async function findDownloadableDocument(user: SessionUser, documentId: st
   const tenderVisible =
     (doc.tender.status === "PUBLISHED" || doc.tender.status === "CLOSED" || doc.tender.status === "AWARDED") &&
     (!doc.tender.publicationDate || doc.tender.publicationDate <= new Date());
-  if (!tenderVisible) return null;
-  const invitation = await db.tenderInvitation.findUnique({
-    where: { tenderId_vendorId: { tenderId: doc.tenderId, vendorId: user.vendorProfileId } },
-    select: { status: true },
-  });
-  return invitation && invitation.status !== "WITHDRAWN" ? doc : null;
+  return tenderVisible ? doc : null;
 }

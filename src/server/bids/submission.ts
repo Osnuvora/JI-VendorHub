@@ -26,10 +26,14 @@ function isDeadlineTriggerError(error: unknown): boolean {
  *   UTC TIMESTAMP(3) and the pg driver adapter ignores the offset of a
  *   timestamptz value — this keeps the comparison correct whatever the
  *   database session time zone is.
- * - Row locks serialise concurrent requests: the tender row is locked FOR
- *   SHARE (so cancellation/closure waits for us) and the invitation row FOR
- *   UPDATE (so two submissions from the same vendor queue up). The unique
- *   (bidId, versionNumber) constraint is a final safety net.
+ * - Any APPROVED vendor with an active account may bid on a PUBLISHED tender
+ *   whose publication date has been reached and whose deadline has not
+ *   passed. Invitations are no longer required (legacy rows are ignored).
+ * - Locks serialise concurrent requests: the tender row is locked FOR SHARE
+ *   (so cancellation/closure waits for us) and a transaction-scoped advisory
+ *   lock on (tender, vendor) makes two submissions from the same vendor queue
+ *   up. The unique (tenderId, vendorId) and (bidId, versionNumber)
+ *   constraints are final safety nets.
  * - Each submission inserts a new immutable BidVersion; a database trigger
  *   rejects UPDATE/DELETE of versions and INSERTs after the deadline.
  */
@@ -41,7 +45,7 @@ export async function submitBid(submitter: BidSubmitter, tenderId: string, value
       >`SELECT "status"::text AS status, "bidDeadline", "publicationDate", "referenceNumber", "title", (now() AT TIME ZONE 'UTC') AS now
         FROM "Tender" WHERE "id" = ${tenderId} FOR SHARE`;
 
-      // Same message for "missing" and "not invited" to avoid leaking existence.
+      // Same message for "missing" and "not yet published" to avoid leaking existence.
       const notAvailable = new ActionError("This tender is not available to your account.");
       if (!tender) throw notAvailable;
 
@@ -54,12 +58,12 @@ export async function submitBid(submitter: BidSubmitter, tenderId: string, value
         throw new ActionError("Only approved vendors can submit bids.");
       }
 
-      const [invitation] = await tx.$queryRaw<{ id: string; status: string }[]>`
-        SELECT "id", "status"::text AS status FROM "TenderInvitation"
-        WHERE "tenderId" = ${tenderId} AND "vendorId" = ${submitter.vendorProfileId}
-        FOR UPDATE`;
-      if (!invitation || invitation.status === "WITHDRAWN") throw notAvailable;
+      // Drafts are never visible; scheduled tenders only after their publication date.
+      if (tender.status === "DRAFT") throw notAvailable;
       if (tender.publicationDate && tender.publicationDate > tender.now) throw notAvailable;
+
+      // Serialise this vendor's submissions for this tender (released at commit).
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenderId}), hashtext(${submitter.vendorProfileId}))`;
 
       if (tender.status === "CANCELLED") throw new ActionError("This tender has been cancelled. Bids are no longer accepted.");
       if (tender.status !== "PUBLISHED" || !tender.bidDeadline || tender.now >= tender.bidDeadline) {
@@ -76,7 +80,6 @@ export async function submitBid(submitter: BidSubmitter, tenderId: string, value
           data: {
             tenderId,
             vendorId: submitter.vendorProfileId,
-            invitationId: invitation.id,
             firstSubmittedAt: now,
             lastSubmittedAt: now,
           },
@@ -108,7 +111,6 @@ export async function submitBid(submitter: BidSubmitter, tenderId: string, value
       });
       if (moved.count !== 1) throw new ActionError("Another submission was processed at the same time. Please refresh.");
 
-      await tx.tenderInvitation.update({ where: { id: invitation.id }, data: { status: "BID_SUBMITTED" } });
 
       const revised = versionNumber > 1;
       await recordAudit(

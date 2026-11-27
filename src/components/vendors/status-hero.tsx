@@ -63,8 +63,8 @@ export function StatusHero({
     case "APPROVED":
       body = (
         <>
-          Approved{reviewedAt ? ` on ${formatDate(reviewedAt)}` : ""}. When you are invited to a tender you can view
-          its documents and submit a sealed bid before the deadline.
+          Approved{reviewedAt ? ` on ${formatDate(reviewedAt)}` : ""}. You can view all open tenders and their
+          documents, and submit a sealed bid before each deadline.
         </>
       );
       break;

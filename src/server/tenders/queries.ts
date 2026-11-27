@@ -103,4 +103,4 @@ export async function suggestReferenceNumber(now: Date = new Date()): Promise<st
   return `${prefix}${Date.now().toString(36).toUpperCase()}`;
 }
 
-// Vendor-facing tender queries live in src/server/bids/vendor-queries.ts (invited tenders only).
+// Vendor-facing tender queries live in src/server/bids/vendor-queries.ts (published tenders, own bids only).

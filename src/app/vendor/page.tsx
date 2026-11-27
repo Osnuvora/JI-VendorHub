@@ -144,7 +144,7 @@ export default async function VendorDashboardPage() {
           {bidding ? (
             <SectionCard
               title="Bidding"
-              description="Your tender invitations"
+              description="Open tenders and your bids"
               flush
               action={
                 <Link href="/vendor/tenders" className={buttonVariants({ variant: "ghost", size: "sm" })}>
@@ -165,7 +165,7 @@ export default async function VendorDashboardPage() {
                 ))}
               </dl>
               {bidding.items.filter((i) => i.tenderStatus === "PUBLISHED").length === 0 ? (
-                <EmptyState icon={Gavel} title="No open invitations" description="Invitations from the procurement office will appear here." className="py-8" />
+                <EmptyState icon={Gavel} title="No open tenders" description="New tenders appear here as soon as they are published." className="py-8" />
               ) : (
                 <ul className="divide-y">
                   {bidding.items

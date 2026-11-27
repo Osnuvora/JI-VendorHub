@@ -9,7 +9,7 @@
  * and bid submission (see closure.ts).
  */
 import type { PrismaClient } from "@/generated/prisma/client";
-import { activeAdminIds, createNotifications, invitedVendorUsers } from "@/server/notifications/core";
+import { activeAdminIds, createNotifications, bidderVendorUsers } from "@/server/notifications/core";
 
 export type ClosureResult = { closed: { id: string; referenceNumber: string }[] };
 
@@ -49,7 +49,7 @@ export async function closeDueTenders(client: PrismaClient): Promise<ClosureResu
         },
       });
 
-      const vendors = await invitedVendorUsers(tx, id);
+      const vendors = await bidderVendorUsers(tx, id);
       const admins = await activeAdminIds(tx);
       await createNotifications(tx, [
         ...vendors.map((v) => ({

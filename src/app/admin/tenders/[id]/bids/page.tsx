@@ -7,7 +7,7 @@ import { Countdown } from "@/components/bids/countdown";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
 import { SectionCard } from "@/components/shared/section-card";
-import { InvitationStatusBadge, TenderStatusBadge, VendorStatusBadge } from "@/components/shared/status-badge";
+import { TenderStatusBadge, VendorStatusBadge } from "@/components/shared/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireAdmin } from "@/lib/auth/dal";
@@ -17,8 +17,7 @@ import { formatQuantity } from "@/lib/format";
 import { formatPKR } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { comparisonSortSchema, type ComparisonSort } from "@/lib/validations/bid";
-import { getBidComparison, getParticipationSummary, getTenderBiddingHeader } from "@/server/bids/admin-queries";
-import { listTenderInvitations } from "@/server/invitations/queries";
+import { getBidComparison, getParticipationSummary, getTenderBiddingHeader, listTenderBidders } from "@/server/bids/admin-queries";
 import { getDbNow } from "@/server/clock";
 import { ensureDueTendersClosed } from "@/server/tenders/closure";
 
@@ -36,9 +35,9 @@ export default async function TenderBidsPage({ params, searchParams }: PageProps
   const header = await getTenderBiddingHeader(id, now);
   if (!header || header.status === "DRAFT") notFound();
 
-  const [participation, invitations, comparison] = await Promise.all([
+  const [participation, bidders, comparison] = await Promise.all([
     getParticipationSummary(id),
-    listTenderInvitations(id),
+    listTenderBidders(id),
     getBidComparison(id, sort, now),
   ]);
   const canAward = header.effectiveStatus === "CLOSED" && header.status === "CLOSED";
@@ -52,10 +51,9 @@ export default async function TenderBidsPage({ params, searchParams }: PageProps
         description={`${header.title} · ${formatQuantity(header.quantity)} ${header.unit}`}
       />
 
-      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[
-          { label: "Invited", value: participation.invited },
-          { label: "Viewed", value: participation.viewed },
+          { label: "Eligible vendors", value: participation.eligible },
           { label: "Bids received", value: participation.submitted },
           { label: "Deadline", value: formatDateTime(header.bidDeadline), small: true },
         ].map((s) => (
@@ -122,7 +120,7 @@ export default async function TenderBidsPage({ params, searchParams }: PageProps
               <Lock className="size-4 text-muted-foreground" /> Bids are sealed
             </span>
           }
-          description="Prices and bid details open automatically when the deadline passes. Until then only participation is shown."
+          description="All approved vendors can bid. Prices and bid details open automatically when the deadline passes; until then only participation is shown."
           action={
             header.bidDeadline && header.effectiveStatus === "PUBLISHED" ? (
               <Countdown deadline={header.bidDeadline.toISOString()} serverNow={now.toISOString()} className="text-sm" />
@@ -130,40 +128,35 @@ export default async function TenderBidsPage({ params, searchParams }: PageProps
           }
           flush
         >
-          {invitations.length === 0 ? (
+          {bidders.length === 0 ? (
             <EmptyState
               icon={Scale}
-              title="No vendors invited"
-              description="Invite approved vendors so they can submit bids."
-              action={
-                header.effectiveStatus === "PUBLISHED" ? (
-                  <Link href={`/admin/tenders/${id}/invitations`} className={buttonVariants({ size: "sm" })}>
-                    Manage invitations
-                  </Link>
-                ) : null
-              }
+              title="No bids yet"
+              description="Every approved vendor can see this tender and submit a sealed bid until the deadline."
             />
           ) : (
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead>Vendor</TableHead>
-                  <TableHead>Status</TableHead>
                   <TableHead className="text-right">Versions</TableHead>
+                  <TableHead className="hidden md:table-cell">First submitted</TableHead>
                   <TableHead className="hidden md:table-cell">Last submission</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {invitations.map((inv) => (
-                  <TableRow key={inv.id} className={inv.status === "WITHDRAWN" ? "opacity-60" : undefined}>
-                    <TableCell className="font-medium">{inv.vendor.businessName}</TableCell>
+                {bidders.map((b) => (
+                  <TableRow key={b.id}>
                     <TableCell>
-                      <InvitationStatusBadge status={inv.status} />
+                      <p className="font-medium">{b.vendor.businessName}</p>
+                      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        {b.vendor.city}
+                        {b.vendor.status !== "APPROVED" ? <VendorStatusBadge status={b.vendor.status} className="h-5 text-[0.7rem]" /> : null}
+                      </p>
                     </TableCell>
-                    <TableCell className="text-right tabular">{inv.bid?.versionCount ?? "—"}</TableCell>
-                    <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                      {inv.bid ? formatDateTime(inv.bid.lastSubmittedAt) : "—"}
-                    </TableCell>
+                    <TableCell className="text-right tabular">{b.versionCount}</TableCell>
+                    <TableCell className="hidden text-sm text-muted-foreground md:table-cell">{formatDateTime(b.firstSubmittedAt)}</TableCell>
+                    <TableCell className="hidden text-sm text-muted-foreground md:table-cell">{formatDateTime(b.lastSubmittedAt)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -217,7 +210,7 @@ function ComparisonTable({
   if (rows.length === 0) {
     return (
       <SectionCard>
-        <EmptyState icon={Scale} title="No bids were received" description="No invited vendor submitted a bid before the deadline." />
+        <EmptyState icon={Scale} title="No bids were received" description="No vendor submitted a bid before the deadline." />
       </SectionCard>
     );
   }

@@ -54,12 +54,6 @@ export const awardTenderSchema = z.object({
 });
 export type AwardTenderInput = z.infer<typeof awardTenderSchema>;
 
-export const inviteVendorsSchema = z.object({
-  vendorIds: z
-    .array(idField)
-    .min(1, "Select at least one vendor.")
-    .max(200, "Invite at most 200 vendors at a time."),
-});
 
 export const comparisonSortSchema = z.object({
   sort: z.enum(["price", "delivery", "validity", "score"]).optional().catch(undefined),

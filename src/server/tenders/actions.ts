@@ -18,7 +18,7 @@ import {
 } from "@/lib/validations/tender";
 import { ActionError, isUniqueViolation, parseInput, runAction } from "@/server/action-utils";
 import { recordAudit } from "@/server/audit";
-import { createNotifications, invitedVendorUsers } from "@/server/notifications/core";
+import { createNotifications, bidderVendorUsers } from "@/server/notifications/core";
 import type { ActionResult } from "@/types";
 
 type Tx = Prisma.TransactionClient;
@@ -193,7 +193,7 @@ export async function publishTenderAction(tenderId: string): Promise<ActionResul
     const id = parseInput(idField, tenderId);
     await db.$transaction((tx) => publishInTx(tx, id, admin.id));
     refresh();
-    return { ok: true, message: "Tender published. Invite vendors so they can view it and bid." };
+    return { ok: true, message: "Tender published. All approved vendors can now view it and bid." };
   });
 }
 
@@ -230,7 +230,7 @@ export async function cancelTenderAction(tenderId: string, input: { reason: stri
         },
         tx,
       );
-      const vendors = await invitedVendorUsers(tx, id);
+      const vendors = await bidderVendorUsers(tx, id);
       await createNotifications(
         tx,
         vendors.map((v) => ({

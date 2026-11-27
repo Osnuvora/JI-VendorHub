@@ -1,4 +1,4 @@
-import { ArrowRight, Award, CheckCircle2, ClipboardList, CircleAlert, History, Lock, MailPlus, Scale } from "lucide-react";
+import { ArrowRight, Award, CheckCircle2, ClipboardList, CircleAlert, History, Lock, Scale } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -28,7 +28,7 @@ import { TenderActions } from "./tender-actions";
 
 export const metadata: Metadata = { title: "Tender" };
 
-const FLASH = { draft: "Draft saved.", published: "Tender published. Invite vendors so they can view it and bid." };
+const FLASH = { draft: "Draft saved.", published: "Tender published. All approved vendors can now view it and bid." };
 
 export default async function TenderDetailPage({ params }: PageProps<"/admin/tenders/[id]">) {
   await requireAdmin();
@@ -160,11 +160,17 @@ export default async function TenderDetailPage({ params }: PageProps<"/admin/ten
           ) : null}
 
           {tender.status !== "DRAFT" ? (
-            <SectionCard title="Bidding" description={bidding.unsealed ? "Bids are unsealed for evaluation." : "Bids stay sealed until the deadline."}>
-              <dl className="grid grid-cols-3 gap-3 text-center">
+            <SectionCard
+              title="Bidding"
+              description={
+                bidding.unsealed
+                  ? "Bids are unsealed for evaluation."
+                  : "Open to all approved vendors. Bids stay sealed until the deadline."
+              }
+            >
+              <dl className="grid grid-cols-2 gap-3 text-center">
                 {[
-                  { label: "Invited", value: participation.invited },
-                  { label: "Viewed", value: participation.viewed },
+                  { label: "Eligible vendors", value: participation.eligible },
                   { label: "Bids", value: participation.submitted },
                 ].map((s) => (
                   <div key={s.label} className="rounded-lg border bg-muted/30 px-2 py-3">
@@ -182,29 +188,19 @@ export default async function TenderDetailPage({ params }: PageProps<"/admin/ten
                 </p>
               ) : null}
               <div className="mt-4 flex flex-col gap-2">
-                {bidding.effectiveStatus === "PUBLISHED" ? (
-                  <Link href={`/admin/tenders/${tender.id}/invitations`} className={buttonVariants({ className: "w-full" })}>
-                    <MailPlus /> Manage invitations
-                  </Link>
-                ) : null}
                 <Link
                   href={`/admin/tenders/${tender.id}/bids`}
                   className={buttonVariants({ variant: bidding.effectiveStatus === "CLOSED" ? "default" : "outline", className: "w-full" })}
                 >
                   <Scale /> {bidding.unsealed ? "Compare & award bids" : "View participation"}
                 </Link>
-                {bidding.effectiveStatus !== "PUBLISHED" ? (
-                  <Link href={`/admin/tenders/${tender.id}/invitations`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
-                    View invitations
-                  </Link>
-                ) : null}
               </div>
             </SectionCard>
           ) : null}
 
           <SectionCard
             title="Documents"
-            description={tender.status === "DRAFT" ? "Visible to invited vendors once published." : "Shared with invited vendors."}
+            description={tender.status === "DRAFT" ? "Visible to approved vendors once published." : "Shared with approved vendors."}
             flush
           >
             <DocumentsManager

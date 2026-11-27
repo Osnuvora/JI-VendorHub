@@ -85,7 +85,6 @@ async function awardedTender(winner: Vendor, price = "150000.00") {
     select: { id: true },
   });
   for (const v of [alpha, beta]) {
-    await db.tenderInvitation.create({ data: { tenderId: t.id, vendorId: v.vendorProfileId, invitedById: admin.id } });
     await submitBid(
       v,
       t.id,

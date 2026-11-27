@@ -31,7 +31,7 @@ export function TenderActions({
         description={
           status === "DRAFT"
             ? "The draft will be marked as cancelled. This cannot be undone."
-            : "Invited vendors will be notified and no further bids or awards will be possible. Submitted bids stay sealed on record. This cannot be undone."
+            : "Vendors who have bid will be notified and no further bids or awards will be possible. Submitted bids stay sealed on record. This cannot be undone."
         }
         confirmLabel="Cancel tender"
         tone="destructive"
@@ -50,7 +50,7 @@ export function TenderActions({
               </Button>
             }
             title="Publish tender?"
-            description="Published tenders can no longer be edited. Next, invite approved vendors — only invited vendors can view the tender and submit bids."
+            description="Published tenders can no longer be edited. All approved vendors will be able to view the tender and submit sealed bids until the deadline."
             confirmLabel="Publish tender"
             onConfirm={() => publishTenderAction(tenderId)}
           />

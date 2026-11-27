@@ -51,16 +51,31 @@ export async function getTenderBiddingHeader(tenderId: string, now: Date = new D
 
 export type TenderBiddingHeader = NonNullable<Awaited<ReturnType<typeof getTenderBiddingHeader>>>;
 
-/** Participation summary — safe before the deadline (no bid content). */
+/**
+ * Participation summary — safe before the deadline (no bid content).
+ * `eligible` = approved vendors with an active account (all may bid).
+ */
 export async function getParticipationSummary(tenderId: string) {
-  const groups = await db.tenderInvitation.groupBy({ by: ["status"], where: { tenderId }, _count: { _all: true } });
-  const count = (s: string) => groups.find((g) => g.status === s)?._count._all ?? 0;
-  return {
-    invited: count("INVITED") + count("VIEWED") + count("BID_SUBMITTED"),
-    viewed: count("VIEWED") + count("BID_SUBMITTED"),
-    submitted: count("BID_SUBMITTED"),
-    withdrawn: count("WITHDRAWN"),
-  };
+  const [eligible, submitted] = await Promise.all([
+    db.vendorProfile.count({ where: { status: "APPROVED", user: { isActive: true } } }),
+    db.bid.count({ where: { tenderId, versionCount: { gt: 0 } } }),
+  ]);
+  return { eligible, submitted };
+}
+
+/** Who has bid so far — identities and timing only, never bid content (sealed). */
+export async function listTenderBidders(tenderId: string) {
+  return db.bid.findMany({
+    where: { tenderId, versionCount: { gt: 0 } },
+    orderBy: { firstSubmittedAt: "asc" },
+    select: {
+      id: true,
+      versionCount: true,
+      firstSubmittedAt: true,
+      lastSubmittedAt: true,
+      vendor: { select: { id: true, businessName: true, city: true, status: true } },
+    },
+  });
 }
 
 export type ComparisonRow = {
