@@ -69,37 +69,41 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token || token.length > 128) return null;
 
-  const session = await db.session.findUnique({
-    where: { tokenHash: hashToken(token) },
-    select: {
-      id: true,
-      expiresAt: true,
-      user: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role: true,
-          isActive: true,
-          vendorProfile: { select: { id: true, status: true } },
-        },
-      },
-    },
-  });
+  // One round trip: session + user + (optional) vendor profile. Prisma's nested
+  // select would issue three sequential queries on every request.
+  const [session] = await db.$queryRaw<
+    {
+      sessionId: string;
+      expiresAt: Date;
+      userId: string;
+      name: string;
+      email: string;
+      role: UserRole;
+      isActive: boolean;
+      vendorProfileId: string | null;
+      vendorStatus: VendorStatus | null;
+    }[]
+  >`SELECT s."id" AS "sessionId", s."expiresAt",
+           u."id" AS "userId", u."name", u."email", u."role"::text AS "role", u."isActive",
+           v."id" AS "vendorProfileId", v."status"::text AS "vendorStatus"
+    FROM "Session" s
+    JOIN "User" u ON u."id" = s."userId"
+    LEFT JOIN "VendorProfile" v ON v."userId" = u."id"
+    WHERE s."tokenHash" = ${hashToken(token)}
+    LIMIT 1`;
 
   if (!session) return null;
-  if (session.expiresAt <= new Date() || !session.user.isActive) {
-    await db.session.delete({ where: { id: session.id } }).catch(() => undefined);
+  if (session.expiresAt <= new Date() || !session.isActive) {
+    await db.session.delete({ where: { id: session.sessionId } }).catch(() => undefined);
     return null;
   }
 
-  const { user } = session;
   return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    vendorProfileId: user.vendorProfile?.id ?? null,
-    vendorStatus: user.vendorProfile?.status ?? null,
+    id: session.userId,
+    name: session.name,
+    email: session.email,
+    role: session.role,
+    vendorProfileId: session.vendorProfileId,
+    vendorStatus: session.vendorStatus,
   };
 });

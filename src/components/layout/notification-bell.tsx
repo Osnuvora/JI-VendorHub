@@ -2,11 +2,9 @@ import { Bell } from "lucide-react";
 import Link from "next/link";
 
 import { cn } from "@/lib/utils";
-import { countUnreadNotifications } from "@/server/notifications/queries";
 
-/** Header bell with the unread count for the signed-in user (server-rendered). */
-export async function NotificationBell({ userId }: { userId: string }) {
-  const unread = await countUnreadNotifications(userId);
+/** Header bell with the signed-in user's unread count (passed in by the layout). */
+export function NotificationBell({ unread }: { unread: number }) {
   const label = unread ? `Notifications, ${unread} unread` : "Notifications";
   return (
     <Link

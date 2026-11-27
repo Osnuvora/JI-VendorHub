@@ -14,14 +14,16 @@ import { activeAdminIds, createNotifications, invitedVendorUsers } from "@/serve
 export type ClosureResult = { closed: { id: string; referenceNumber: string }[] };
 
 export async function closeDueTenders(client: PrismaClient): Promise<ClosureResult> {
-  // The database clock is authoritative.
-  const [{ now }] = await client.$queryRaw<{ now: Date }[]>`SELECT (now() AT TIME ZONE 'UTC') AS now`;
-
-  const due = await client.tender.findMany({
-    where: { status: "PUBLISHED", bidDeadline: { lte: now } },
-    select: { id: true },
-    take: 100,
-  });
+  // One round trip: due tenders and the database clock that decided they are
+  // due (the database clock is authoritative). Runs on most page views, so
+  // the common "nothing due" case must stay cheap.
+  const due = await client.$queryRaw<{ id: string; now: Date }[]>`
+    SELECT "id", (now() AT TIME ZONE 'UTC') AS now
+    FROM "Tender"
+    WHERE "status" = 'PUBLISHED' AND "bidDeadline" <= (now() AT TIME ZONE 'UTC')
+    LIMIT 100`;
+  if (due.length === 0) return { closed: [] };
+  const now = due[0].now;
 
   const closed: ClosureResult["closed"] = [];
   for (const { id } of due) {

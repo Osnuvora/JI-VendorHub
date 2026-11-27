@@ -11,11 +11,14 @@ export function AppShell({
   role,
   user,
   badges,
+  unreadNotifications,
   children,
 }: {
   role: ShellRole;
   user: { id: string; name: string; email: string };
   badges?: Record<string, number>;
+  /** Signed-in user's unread count, fetched by the layout in parallel with its other queries. */
+  unreadNotifications: number;
   children: ReactNode;
 }) {
   const roleLabel = role === "ADMIN" ? "Administrator" : "Vendor";
@@ -34,7 +37,7 @@ export function AppShell({
             <Logo />
           </div>
           <div className="ml-auto flex items-center gap-1.5">
-            <NotificationBell userId={user.id} />
+            <NotificationBell unread={unreadNotifications} />
             <UserMenu name={user.name} email={user.email} roleLabel={roleLabel} />
           </div>
         </header>
