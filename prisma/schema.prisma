@@ -1,0 +1,599 @@
+// JI VendorHub — Prisma schema (PostgreSQL / Neon)
+//
+// Phase 1: authentication, vendor management, service categories,
+// tender foundation, tender documents and audit logging.
+// Phase 2: tender invitations, sealed bids with immutable versions,
+// bid evaluation, tender award and in-app notifications.
+//
+// Phase 3: work orders (snapshot of the award), vendor acceptance, progress,
+// completion verification and vendor ratings.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum UserRole {
+  ADMIN
+  VENDOR
+}
+
+enum VendorStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum TenderStatus {
+  DRAFT
+  PUBLISHED
+  /// Bid deadline has passed; bids are sealed until award.
+  CLOSED
+  AWARDED
+  CANCELLED
+}
+
+enum InvitationStatus {
+  INVITED
+  VIEWED
+  BID_SUBMITTED
+  /// Invitation removed by an admin before the vendor submitted a bid.
+  WITHDRAWN
+}
+
+enum NotificationType {
+  INVITATION
+  TENDER_CANCELLED
+  BID_SUBMITTED
+  BID_REVISED
+  DEADLINE_PASSED
+  AWARDED
+  NOT_SELECTED
+  TENDER_CONCLUDED
+  WORK_ORDER_ISSUED
+  WORK_ORDER_CANCELLED
+  WORK_ORDER_RESPONSE
+  WORK_PROGRESS
+  COMPLETION_SUBMITTED
+  COMPLETION_ACCEPTED
+  COMPLETION_REJECTED
+  RATING_RECEIVED
+}
+
+enum WorkOrderStatus {
+  ISSUED
+  ACCEPTED
+  DECLINED
+  IN_PROGRESS
+  COMPLETION_SUBMITTED
+  COMPLETED
+  CANCELLED
+}
+
+enum WorkUpdateKind {
+  PROGRESS
+  COMPLETION
+}
+
+enum AuditAction {
+  VENDOR_REGISTERED
+  VENDOR_APPROVED
+  VENDOR_REJECTED
+  VENDOR_SUSPENDED
+  VENDOR_REACTIVATED
+  VENDOR_UPDATED
+  VENDOR_PROFILE_SELF_UPDATED
+  TENDER_CREATED
+  TENDER_UPDATED
+  TENDER_PUBLISHED
+  TENDER_CANCELLED
+  TENDER_DOCUMENT_UPLOADED
+  TENDER_DOCUMENT_DELETED
+  CATEGORY_CREATED
+  CATEGORY_UPDATED
+  CATEGORY_DELETED
+  ADMIN_CREATED
+  PASSWORD_CHANGED
+  VENDOR_INVITED
+  INVITATION_WITHDRAWN
+  BID_SUBMITTED
+  BID_REVISED
+  TENDER_CLOSED
+  BID_EVALUATED
+  TENDER_AWARDED
+  WORK_ORDER_CREATED
+  WORK_ORDER_ACCEPTED
+  WORK_ORDER_DECLINED
+  WORK_PROGRESS_UPDATED
+  WORK_COMPLETION_SUBMITTED
+  WORK_COMPLETION_VERIFIED
+  WORK_COMPLETION_REJECTED
+  VENDOR_RATED
+  WORK_ORDER_CANCELLED
+}
+
+// ---------------------------------------------------------------------------
+// Identity & sessions
+// ---------------------------------------------------------------------------
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique // always stored lower-case
+  name                String
+  passwordHash        String
+  role                UserRole
+  isActive            Boolean   @default(true)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  sessions        Session[]
+  vendorProfile   VendorProfile?   @relation("VendorUser")
+  reviewedVendors VendorProfile[]  @relation("VendorReviewer")
+  tendersCreated  Tender[]         @relation("TenderCreatedBy")
+  tendersUpdated  Tender[]         @relation("TenderUpdatedBy")
+  documents       TenderDocument[]
+  auditLogs       AuditLog[]
+
+  invitationsSent      TenderInvitation[]   @relation("InvitationInvitedBy")
+  invitationsWithdrawn TenderInvitation[]   @relation("InvitationWithdrawnBy")
+  bidVersions          BidVersion[]
+  bidEvaluations       BidEvaluation[]
+  awardsGiven          TenderAward[]
+  notifications        Notification[]
+  workOrdersCreated    WorkOrder[]          @relation("WorkOrderCreatedBy")
+  workOrdersVerified   WorkOrder[]          @relation("WorkOrderVerifiedBy")
+  workUpdates          WorkProgressUpdate[]
+  workOrderDocuments   WorkOrderDocument[]
+  ratingsGiven         VendorRating[]
+
+  @@index([role])
+}
+
+/// Server-side sessions. Only a SHA-256 hash of the session token is stored;
+/// the raw token lives exclusively in the user's httpOnly cookie.
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  userId     String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  userAgent  String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ---------------------------------------------------------------------------
+// Vendors & categories
+// ---------------------------------------------------------------------------
+
+model VendorProfile {
+  id            String       @id @default(cuid())
+  userId        String       @unique
+  businessName  String
+  contactPerson String
+  phone         String
+  address       String
+  city          String
+  ntn           String?
+  description   String
+  status        VendorStatus @default(PENDING)
+  /// Reason shown to the vendor when rejected or suspended.
+  statusReason  String?
+  reviewedAt    DateTime?
+  reviewedById  String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  user        User                    @relation("VendorUser", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy  User?                   @relation("VendorReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  categories  VendorServiceCategory[]
+  invitations TenderInvitation[]
+  bids        Bid[]
+  awards      TenderAward[]
+  workOrders  WorkOrder[]
+  ratings     VendorRating[]
+
+  @@index([status])
+  @@index([businessName])
+  @@index([city])
+}
+
+model ServiceCategory {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  vendors VendorServiceCategory[]
+  tenders Tender[]
+
+  @@index([isActive, sortOrder])
+}
+
+model VendorServiceCategory {
+  vendorId   String
+  categoryId String
+  assignedAt DateTime @default(now())
+
+  vendor   VendorProfile   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  category ServiceCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@id([vendorId, categoryId])
+  @@index([categoryId])
+}
+
+// ---------------------------------------------------------------------------
+// Tenders
+// ---------------------------------------------------------------------------
+
+model Tender {
+  id                     String       @id @default(cuid())
+  referenceNumber        String       @unique
+  title                  String
+  description            String
+  categoryId             String
+  specifications         String
+  quantity               Decimal      @db.Decimal(12, 2)
+  unit                   String
+  deliveryLocation       String
+  /// Calendar date only (no time component).
+  requiredDeliveryDate   DateTime?    @db.Date
+  publicationDate        DateTime?
+  bidDeadline            DateTime?
+  additionalInstructions String?
+  status                 TenderStatus @default(DRAFT)
+  publishedAt            DateTime?
+  cancelledAt            DateTime?
+  cancellationReason     String?
+  /// Set when the deadline passes and bidding is closed.
+  closedAt               DateTime?
+  createdById            String
+  updatedById            String?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+
+  category    ServiceCategory    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy   User               @relation("TenderCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy   User?              @relation("TenderUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  documents   TenderDocument[]
+  invitations TenderInvitation[]
+  bids        Bid[]
+  award       TenderAward?
+  workOrders  WorkOrder[]
+
+  @@index([status])
+  @@index([status, bidDeadline])
+  @@index([categoryId])
+  @@index([bidDeadline])
+  @@index([createdAt])
+}
+
+/// Metadata for an uploaded file. The binary lives in the storage driver
+/// under `storageKey`, which is never exposed to clients.
+model TenderDocument {
+  id           String   @id @default(cuid())
+  tenderId     String
+  originalName String
+  storageKey   String   @unique
+  mimeType     String
+  sizeBytes    Int
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  tender     Tender @relation(fields: [tenderId], references: [id], onDelete: Cascade)
+  uploadedBy User   @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([tenderId])
+}
+
+// ---------------------------------------------------------------------------
+// Sealed bidding (Phase 2)
+// ---------------------------------------------------------------------------
+
+/// A vendor invited to bid on a tender. Only invited vendors may bid.
+model TenderInvitation {
+  id            String           @id @default(cuid())
+  tenderId      String
+  vendorId      String
+  status        InvitationStatus @default(INVITED)
+  invitedById   String
+  invitedAt     DateTime         @default(now())
+  viewedAt      DateTime?
+  withdrawnAt   DateTime?
+  withdrawnById String?
+  updatedAt     DateTime         @updatedAt
+
+  tender      Tender        @relation(fields: [tenderId], references: [id], onDelete: Restrict)
+  vendor      VendorProfile @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  invitedBy   User          @relation("InvitationInvitedBy", fields: [invitedById], references: [id], onDelete: Restrict)
+  withdrawnBy User?         @relation("InvitationWithdrawnBy", fields: [withdrawnById], references: [id], onDelete: SetNull)
+  bid         Bid?
+
+  @@unique([tenderId, vendorId])
+  @@index([vendorId, status])
+  @@index([tenderId, status])
+}
+
+/// One sealed bid per vendor per tender. Its content lives in immutable
+/// BidVersion rows; `currentVersionId` points at the latest one.
+model Bid {
+  id               String   @id @default(cuid())
+  tenderId         String
+  vendorId         String
+  invitationId     String   @unique
+  currentVersionId String?  @unique
+  versionCount     Int      @default(0)
+  firstSubmittedAt DateTime
+  lastSubmittedAt  DateTime
+  createdAt        DateTime @default(now())
+
+  tender         Tender           @relation(fields: [tenderId], references: [id], onDelete: Restrict)
+  vendor         VendorProfile    @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  invitation     TenderInvitation @relation(fields: [invitationId], references: [id], onDelete: Restrict)
+  currentVersion BidVersion?      @relation("BidCurrentVersion", fields: [currentVersionId], references: [id], onDelete: Restrict)
+  versions       BidVersion[]     @relation("BidVersions")
+  evaluation     BidEvaluation?
+  award          TenderAward?
+
+  @@unique([tenderId, vendorId])
+  @@index([tenderId])
+}
+
+/// Immutable snapshot of a bid submission. A database trigger rejects
+/// UPDATE/DELETE, and rejects INSERT once the tender deadline has passed.
+model BidVersion {
+  id                  String   @id @default(cuid())
+  bidId               String
+  versionNumber       Int
+  /// Total quoted price in PKR.
+  totalPrice          Decimal  @db.Decimal(14, 2)
+  materialDescription String
+  brandSpecification  String?
+  deliveryDays        Int
+  priceValidityDays   Int
+  notes               String?
+  submittedById       String
+  /// Set from the database clock inside the submission transaction.
+  submittedAt         DateTime
+
+  bid         Bid           @relation("BidVersions", fields: [bidId], references: [id], onDelete: Restrict)
+  currentOf   Bid?          @relation("BidCurrentVersion")
+  submittedBy User          @relation(fields: [submittedById], references: [id], onDelete: Restrict)
+  awards      TenderAward[]
+  workOrders  WorkOrder[]
+
+  @@unique([bidId, versionNumber])
+}
+
+/// Admin-only evaluation of a bid (scores 1-5). Never exposed to vendors.
+model BidEvaluation {
+  id               String   @id @default(cuid())
+  bidId            String   @unique
+  priceScore       Int
+  qualityScore     Int
+  deliveryScore    Int
+  performanceScore Int?
+  notes            String?
+  evaluatedById    String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  bid         Bid  @relation(fields: [bidId], references: [id], onDelete: Restrict)
+  evaluatedBy User @relation(fields: [evaluatedById], references: [id], onDelete: Restrict)
+}
+
+/// The single award for a tender (unique per tender).
+model TenderAward {
+  id           String   @id @default(cuid())
+  tenderId     String   @unique
+  bidId        String   @unique
+  bidVersionId String
+  vendorId     String
+  note         String
+  awardedById  String
+  awardedAt    DateTime @default(now())
+
+  tender     Tender        @relation(fields: [tenderId], references: [id], onDelete: Restrict)
+  bid        Bid           @relation(fields: [bidId], references: [id], onDelete: Restrict)
+  bidVersion BidVersion    @relation(fields: [bidVersionId], references: [id], onDelete: Restrict)
+  vendor     VendorProfile @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  awardedBy  User          @relation(fields: [awardedById], references: [id], onDelete: Restrict)
+  workOrder  WorkOrder?
+
+  @@index([vendorId])
+}
+
+// ---------------------------------------------------------------------------
+// Work orders (Phase 3)
+// ---------------------------------------------------------------------------
+
+/// Work order issued to the awarded vendor. One per award. The agreed terms
+/// are copied (snapshotted) from the tender and the awarded bid version, so
+/// later changes elsewhere can never alter what was agreed.
+model WorkOrder {
+  id              String          @id @default(cuid())
+  workOrderNumber String          @unique
+  awardId         String          @unique
+  tenderId        String
+  vendorId        String
+  bidVersionId    String
+  status          WorkOrderStatus @default(ISSUED)
+
+  // Snapshot of the agreed terms.
+  tenderReference        String
+  tenderTitle            String
+  awardedPrice           Decimal  @db.Decimal(14, 2)
+  materialSpecification  String
+  brandSpecification     String?
+  tenderSpecifications   String
+  quantity               Decimal  @db.Decimal(12, 2)
+  unit                   String
+  deliveryLocation       String
+  deliveryDays           Int
+  /// Calendar date only.
+  requiredCompletionDate DateTime @db.Date
+  workInstructions       String
+  /// Private to admins — never shown to vendors.
+  adminNotes             String?
+
+  // Progress.
+  progressPercent         Int       @default(0)
+  estimatedCompletionDate DateTime? @db.Date
+
+  // Lifecycle.
+  acceptedAt                DateTime?
+  declinedAt                DateTime?
+  declineReason             String?
+  completionSubmittedAt     DateTime?
+  completionDate            DateTime? @db.Date
+  completionNotes           String?
+  completionRejectedAt      DateTime?
+  completionRejectionReason String?
+  completedAt               DateTime?
+  verifiedById              String?
+  cancelledAt               DateTime?
+  cancellationReason        String?
+
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  award      TenderAward          @relation(fields: [awardId], references: [id], onDelete: Restrict)
+  tender     Tender               @relation(fields: [tenderId], references: [id], onDelete: Restrict)
+  vendor     VendorProfile        @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  bidVersion BidVersion           @relation(fields: [bidVersionId], references: [id], onDelete: Restrict)
+  createdBy  User                 @relation("WorkOrderCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  verifiedBy User?                @relation("WorkOrderVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
+  updates    WorkProgressUpdate[]
+  documents  WorkOrderDocument[]
+  rating     VendorRating?
+
+  @@index([vendorId, status])
+  @@index([status])
+  @@index([createdAt])
+}
+
+/// A progress report or completion submission by the vendor (append-only).
+model WorkProgressUpdate {
+  id                      String         @id @default(cuid())
+  workOrderId             String
+  kind                    WorkUpdateKind
+  progressPercent         Int
+  description             String
+  estimatedCompletionDate DateTime?      @db.Date
+  completionDate          DateTime?      @db.Date
+  submittedById           String
+  createdAt               DateTime       @default(now())
+
+  workOrder   WorkOrder           @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  submittedBy User                @relation(fields: [submittedById], references: [id], onDelete: Restrict)
+  documents   WorkOrderDocument[]
+
+  @@index([workOrderId, createdAt])
+}
+
+/// Photo or document attached to a progress update. Same storage and
+/// validation as tender documents; served only through an authorised route.
+model WorkOrderDocument {
+  id           String   @id @default(cuid())
+  workOrderId  String
+  updateId     String?
+  originalName String
+  storageKey   String   @unique
+  mimeType     String
+  sizeBytes    Int
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  workOrder  WorkOrder           @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  update     WorkProgressUpdate? @relation(fields: [updateId], references: [id], onDelete: SetNull)
+  uploadedBy User                @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([workOrderId])
+  @@index([updateId])
+}
+
+/// Admin rating of a completed work order (one per work order, 1-5 scores).
+model VendorRating {
+  id                 String   @id @default(cuid())
+  workOrderId        String   @unique
+  vendorId           String
+  qualityScore       Int
+  timelinessScore    Int
+  communicationScore Int
+  /// Private admin comment.
+  comment            String?
+  ratedById          String
+  createdAt          DateTime @default(now())
+
+  workOrder WorkOrder     @relation(fields: [workOrderId], references: [id], onDelete: Restrict)
+  vendor    VendorProfile @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  ratedBy   User          @relation(fields: [ratedById], references: [id], onDelete: Restrict)
+
+  @@index([vendorId])
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+/// In-app notification. Never contains competing vendor identities or prices.
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String
+  href      String?
+  /// Makes system-generated notifications idempotent (e.g. deadline passed).
+  dedupeKey String?          @unique
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+}
+
+// ---------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------
+
+/// Append-only record of important actions. Never store secrets here.
+model AuditLog {
+  id         String      @id @default(cuid())
+  actorId    String?
+  action     AuditAction
+  entityType String
+  entityId   String
+  summary    String
+  metadata   Json?
+  createdAt  DateTime    @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+  @@index([actorId])
+}
