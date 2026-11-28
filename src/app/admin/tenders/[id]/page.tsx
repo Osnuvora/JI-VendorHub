@@ -1,4 +1,4 @@
-import { ArrowRight, Award, CheckCircle2, ClipboardList, CircleAlert, History, Lock, Scale } from "lucide-react";
+import { Archive, ArrowRight, Award, CheckCircle2, ClipboardList, CircleAlert, History, Lock, Scale } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -17,10 +17,12 @@ import { PageHeader } from "@/components/shared/page-header";
 import { DetailList, SectionCard } from "@/components/shared/section-card";
 import { CategoryChip, TenderStatusBadge } from "@/components/shared/status-badge";
 import { DocumentsManager } from "@/components/tenders/documents-manager";
+import { TenderLifecycleActions } from "@/components/tenders/tender-lifecycle-actions";
 import { requireAdmin } from "@/lib/auth/dal";
 import { formatDate, formatDateTime } from "@/lib/datetime";
 import { serverEnv } from "@/lib/env";
 import { formatQuantity } from "@/lib/format";
+import { archiveBlockReason, deleteBlockReason, editBlockReason } from "@/lib/tender-lifecycle";
 import { getPublishIssues } from "@/lib/tender-rules";
 import { getTenderForAdmin } from "@/server/tenders/queries";
 
@@ -28,7 +30,11 @@ import { TenderActions } from "./tender-actions";
 
 export const metadata: Metadata = { title: "Tender" };
 
-const FLASH = { draft: "Draft saved.", published: "Tender published. All approved vendors can now view it and bid." };
+const FLASH = {
+  draft: "Draft saved.",
+  published: "Tender published. All approved vendors can now view it and bid.",
+  updated: "Tender updated.",
+};
 
 export default async function TenderDetailPage({ params }: PageProps<"/admin/tenders/[id]">) {
   await requireAdmin();
@@ -44,6 +50,25 @@ export default async function TenderDetailPage({ params }: PageProps<"/admin/ten
 
   const issues = tender.status === "DRAFT" ? getPublishIssues(tender) : [];
   const biddingClosed = bidding.effectiveStatus === "CLOSED";
+  const archived = tender.archivedAt !== null;
+  const lifecycle = (
+    <TenderLifecycleActions
+      tenderId={tender.id}
+      referenceNumber={tender.referenceNumber}
+      archived={archived}
+      archiveBlock={archiveBlockReason({ status: bidding.effectiveStatus, archived, activeWorkOrders: tender.workOrders.length })}
+      deleteBlock={deleteBlockReason({
+        status: tender.status,
+        everPublished: tender.publishedAt !== null,
+        bids: tender._count.bids,
+        invitations: tender._count.invitations,
+        hasAward: tender.award !== null,
+        workOrders: tender._count.workOrders,
+      })}
+      layout={archived ? "buttons" : "menu"}
+      afterDelete="list"
+    />
+  );
 
   return (
     <>
@@ -58,8 +83,37 @@ export default async function TenderDetailPage({ params }: PageProps<"/admin/ten
         }
         title={tender.title}
         description={`Created by ${tender.createdBy.name} on ${formatDate(tender.createdAt)}`}
-        actions={<TenderActions tenderId={tender.id} status={bidding.effectiveStatus} canPublish={issues.length === 0} />}
+        actions={
+          archived ? (
+            lifecycle
+          ) : (
+            <>
+              <TenderActions
+                tenderId={tender.id}
+                status={bidding.effectiveStatus}
+                canPublish={issues.length === 0}
+                canEdit={!editBlockReason({ status: bidding.effectiveStatus, archived, deadlinePassed: tender.bidDeadline !== null && tender.bidDeadline <= now })}
+              />
+              {lifecycle}
+            </>
+          )
+        }
       />
+
+      {archived ? (
+        <div className="mb-6 flex items-start gap-3 rounded-xl border bg-muted/60 px-5 py-4 text-sm">
+          <Archive className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div>
+            <p className="font-medium text-foreground">
+              Archived {formatDateTime(tender.archivedAt)}
+              {tender.archivedBy ? ` by ${tender.archivedBy.name}` : ""}
+            </p>
+            <p className="mt-0.5 text-muted-foreground">
+              Hidden from all vendors. Records are kept; restore the tender to make changes.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       {bidding.award ? (
         <div className="mb-6 flex flex-col gap-4 rounded-xl border border-primary/20 bg-accent/50 px-5 py-4 sm:flex-row sm:items-center">
@@ -82,7 +136,7 @@ export default async function TenderDetailPage({ params }: PageProps<"/admin/ten
               <Link href={`/admin/work-orders/${bidding.award.workOrder.id}`} className={buttonVariants({ size: "sm" })}>
                 <ClipboardList /> Work order {bidding.award.workOrder.workOrderNumber}
               </Link>
-            ) : (
+            ) : archived ? null : (
               <Link href={`/admin/tenders/${tender.id}/work-order`} className={buttonVariants({ size: "sm" })}>
                 <ClipboardList /> Create work order
               </Link>
@@ -206,8 +260,8 @@ export default async function TenderDetailPage({ params }: PageProps<"/admin/ten
             <DocumentsManager
               tenderId={tender.id}
               documents={tender.documents}
-              canUpload={tender.status === "DRAFT" || bidding.effectiveStatus === "PUBLISHED"}
-              canDelete={tender.status === "DRAFT"}
+              canUpload={!archived && (tender.status === "DRAFT" || bidding.effectiveStatus === "PUBLISHED")}
+              canDelete={!archived && tender.status === "DRAFT"}
               maxUploadMb={serverEnv.MAX_UPLOAD_MB}
             />
           </SectionCard>

@@ -6,7 +6,10 @@ import { TenderStatusBadge } from "@/components/shared/status-badge";
 import { TenderForm } from "@/components/tenders/tender-form";
 import { requireAdmin } from "@/lib/auth/dal";
 import { toLocalDateInput, toLocalDateTimeInput } from "@/lib/datetime";
+import { editBlockReason } from "@/lib/tender-lifecycle";
 import { listActiveCategories } from "@/server/categories/queries";
+import { getDbNow } from "@/server/clock";
+import { ensureDueTendersClosed } from "@/server/tenders/closure";
 import { getTenderForAdmin } from "@/server/tenders/queries";
 
 export const metadata: Metadata = { title: "Edit tender" };
@@ -14,9 +17,16 @@ export const metadata: Metadata = { title: "Edit tender" };
 export default async function EditTenderPage({ params }: PageProps<"/admin/tenders/[id]/edit">) {
   await requireAdmin();
   const { id } = await params;
-  const [tender, active] = await Promise.all([getTenderForAdmin(id), listActiveCategories()]);
+  await ensureDueTendersClosed();
+  const [tender, active, now] = await Promise.all([getTenderForAdmin(id), listActiveCategories(), getDbNow()]);
   if (!tender) notFound();
-  if (tender.status !== "DRAFT") redirect(`/admin/tenders/${id}`);
+  const blocked = editBlockReason({
+    status: tender.status,
+    archived: tender.archivedAt !== null,
+    deadlinePassed: tender.bidDeadline !== null && tender.bidDeadline <= now,
+  });
+  if (blocked) redirect(`/admin/tenders/${id}`);
+  const published = tender.status === "PUBLISHED";
 
   const categories = active.some((c) => c.id === tender.category.id)
     ? active
@@ -27,11 +37,13 @@ export default async function EditTenderPage({ params }: PageProps<"/admin/tende
       <PageHeader
         back={{ href: `/admin/tenders/${id}`, label: tender.referenceNumber }}
         eyebrow={<TenderStatusBadge status={tender.status} />}
-        title="Edit draft tender"
+        title={published ? "Edit published tender" : "Edit draft tender"}
       />
       <TenderForm
         tenderId={tender.id}
         cancelHref={`/admin/tenders/${id}`}
+        stage={published ? "published" : "draft"}
+        bidCount={tender._count.bids}
         categories={categories}
         defaults={{
           title: tender.title,

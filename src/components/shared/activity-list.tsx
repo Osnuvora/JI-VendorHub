@@ -1,4 +1,7 @@
 import {
+  Archive,
+  ArchiveRestore,
+  Trash2,
   Award,
   Ban,
   BadgeCheck,
@@ -65,6 +68,9 @@ const ACTION_STYLE: Record<AuditAction, { icon: LucideIcon; tone: string }> = {
   WORK_COMPLETION_REJECTED: { icon: Undo2, tone: "bg-warning-soft text-warning" },
   VENDOR_RATED: { icon: Star, tone: "bg-warning-soft text-warning" },
   WORK_ORDER_CANCELLED: { icon: Ban, tone: "bg-danger-soft text-destructive" },
+  TENDER_ARCHIVED: { icon: Archive, tone: "bg-muted text-muted-foreground" },
+  TENDER_RESTORED: { icon: ArchiveRestore, tone: "bg-info-soft text-info" },
+  TENDER_DELETED: { icon: Trash2, tone: "bg-danger-soft text-destructive" },
 };
 
 export type ActivityItem = {

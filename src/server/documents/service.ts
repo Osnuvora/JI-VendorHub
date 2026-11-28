@@ -6,7 +6,7 @@ import type { SessionUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { serverEnv } from "@/lib/env";
 import { MAX_DOCUMENTS_PER_TENDER } from "@/lib/uploads";
-import { ActionError } from "@/server/action-utils";
+import { ActionError } from "@/server/errors";
 import { recordAudit } from "@/server/audit";
 import { validateUpload } from "@/server/documents/file-validation";
 import { storage } from "@/server/storage";
@@ -27,9 +27,10 @@ export async function uploadTenderDocument(
 ): Promise<UploadedDocument> {
   const tender = await db.tender.findUnique({
     where: { id: tenderId },
-    select: { status: true, referenceNumber: true, _count: { select: { documents: true } } },
+    select: { status: true, referenceNumber: true, archivedAt: true, _count: { select: { documents: true } } },
   });
   if (!tender) throw new ActionError("Tender not found.");
+  if (tender.archivedAt) throw new ActionError("Documents cannot be added to an archived tender.");
   if (tender.status !== "DRAFT" && tender.status !== "PUBLISHED") {
     throw new ActionError("Documents can only be added to draft or published tenders.");
   }
@@ -80,8 +81,8 @@ export async function uploadTenderDocument(
  * Resolve a document the given user may download, or null.
  * Admins: any document. Vendors: any APPROVED vendor (status re-read from the
  * database with every session), only while the tender is published, closed
- * or awarded and past its publication date. Drafts and cancelled tenders
- * are never downloadable by vendors.
+ * or awarded, not archived, and past its publication date. Drafts, cancelled
+ * and archived tenders are never downloadable by vendors.
  */
 export async function findDownloadableDocument(user: SessionUser, documentId: string) {
   const doc = await db.tenderDocument.findUnique({
@@ -91,7 +92,7 @@ export async function findDownloadableDocument(user: SessionUser, documentId: st
       mimeType: true,
       storageKey: true,
       tenderId: true,
-      tender: { select: { status: true, publicationDate: true } },
+      tender: { select: { status: true, publicationDate: true, archivedAt: true } },
     },
   });
   if (!doc) return null;
@@ -100,6 +101,7 @@ export async function findDownloadableDocument(user: SessionUser, documentId: st
   if (user.role !== "VENDOR" || user.vendorStatus !== "APPROVED" || !user.vendorProfileId) return null;
   const tenderVisible =
     (doc.tender.status === "PUBLISHED" || doc.tender.status === "CLOSED" || doc.tender.status === "AWARDED") &&
+    doc.tender.archivedAt === null &&
     (!doc.tender.publicationDate || doc.tender.publicationDate <= new Date());
   return tenderVisible ? doc : null;
 }

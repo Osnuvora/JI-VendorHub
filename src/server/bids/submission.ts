@@ -41,8 +41,8 @@ export async function submitBid(submitter: BidSubmitter, tenderId: string, value
   try {
     return await db.$transaction(async (tx) => {
       const [tender] = await tx.$queryRaw<
-        { status: string; bidDeadline: Date | null; publicationDate: Date | null; referenceNumber: string; title: string; now: Date }[]
-      >`SELECT "status"::text AS status, "bidDeadline", "publicationDate", "referenceNumber", "title", (now() AT TIME ZONE 'UTC') AS now
+        { status: string; bidDeadline: Date | null; publicationDate: Date | null; archived: boolean; referenceNumber: string; title: string; now: Date }[]
+      >`SELECT "status"::text AS status, "bidDeadline", "publicationDate", ("archivedAt" IS NOT NULL) AS archived, "referenceNumber", "title", (now() AT TIME ZONE 'UTC') AS now
         FROM "Tender" WHERE "id" = ${tenderId} FOR SHARE`;
 
       // Same message for "missing" and "not yet published" to avoid leaking existence.
@@ -59,7 +59,7 @@ export async function submitBid(submitter: BidSubmitter, tenderId: string, value
       }
 
       // Drafts are never visible; scheduled tenders only after their publication date.
-      if (tender.status === "DRAFT") throw notAvailable;
+      if (tender.status === "DRAFT" || tender.archived) throw notAvailable;
       if (tender.publicationDate && tender.publicationDate > tender.now) throw notAvailable;
 
       // Serialise this vendor's submissions for this tender (released at commit).

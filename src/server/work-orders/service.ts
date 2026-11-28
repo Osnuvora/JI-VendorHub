@@ -104,6 +104,7 @@ export async function createWorkOrder(admin: AdminActor, tenderId: string, value
           where: { id: tenderId },
           select: {
             status: true,
+            archivedAt: true,
             title: true,
             referenceNumber: true,
             specifications: true,
@@ -129,6 +130,7 @@ export async function createWorkOrder(admin: AdminActor, tenderId: string, value
           },
         });
         if (!tender) throw new ActionError("Tender not found.");
+        if (tender.archivedAt) throw new ActionError("Restore this tender from the archive before issuing a work order.");
         if (tender.status !== "AWARDED" || !tender.award) {
           throw new ActionError("A work order can only be created for an awarded tender.");
         }

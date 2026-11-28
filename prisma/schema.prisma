@@ -67,6 +67,8 @@ enum NotificationType {
   COMPLETION_ACCEPTED
   COMPLETION_REJECTED
   RATING_RECEIVED
+  /// Key terms of an open tender changed after the vendor had bid.
+  TENDER_AMENDED
 }
 
 enum WorkOrderStatus {
@@ -119,6 +121,9 @@ enum AuditAction {
   WORK_COMPLETION_REJECTED
   VENDOR_RATED
   WORK_ORDER_CANCELLED
+  TENDER_ARCHIVED
+  TENDER_RESTORED
+  TENDER_DELETED
 }
 
 // ---------------------------------------------------------------------------
@@ -143,6 +148,7 @@ model User {
   reviewedVendors VendorProfile[]  @relation("VendorReviewer")
   tendersCreated  Tender[]         @relation("TenderCreatedBy")
   tendersUpdated  Tender[]         @relation("TenderUpdatedBy")
+  tendersArchived Tender[]         @relation("TenderArchivedBy")
   documents       TenderDocument[]
   auditLogs       AuditLog[]
 
@@ -267,6 +273,10 @@ model Tender {
   cancellationReason     String?
   /// Set when the deadline passes and bidding is closed.
   closedAt               DateTime?
+  /// Set when an admin archives the tender. Archived tenders keep their
+  /// status and history but are hidden from vendors and the main admin list.
+  archivedAt             DateTime?
+  archivedById           String?
   createdById            String
   updatedById            String?
   createdAt              DateTime     @default(now())
@@ -275,6 +285,7 @@ model Tender {
   category    ServiceCategory    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   createdBy   User               @relation("TenderCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   updatedBy   User?              @relation("TenderUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  archivedBy  User?              @relation("TenderArchivedBy", fields: [archivedById], references: [id], onDelete: SetNull)
   documents   TenderDocument[]
   invitations TenderInvitation[]
   bids        Bid[]
@@ -286,6 +297,7 @@ model Tender {
   @@index([categoryId])
   @@index([bidDeadline])
   @@index([createdAt])
+  @@index([archivedAt])
 }
 
 /// Metadata for an uploaded file. The binary lives in the storage driver

@@ -1,4 +1,5 @@
 import {
+  FilePenLine,
   Award,
   BadgeCheck,
   Ban,
@@ -33,6 +34,7 @@ export const metadata: Metadata = { title: "Notifications" };
 const ICON: Record<NotificationType, { icon: LucideIcon; tone: string }> = {
   INVITATION: { icon: MailPlus, tone: "bg-info-soft text-info" },
   TENDER_CANCELLED: { icon: Ban, tone: "bg-danger-soft text-destructive" },
+  TENDER_AMENDED: { icon: FilePenLine, tone: "bg-warning-soft text-warning" },
   BID_SUBMITTED: { icon: Gavel, tone: "bg-success-soft text-success" },
   BID_REVISED: { icon: PencilLine, tone: "bg-info-soft text-info" },
   DEADLINE_PASSED: { icon: Clock, tone: "bg-warning-soft text-warning" },

@@ -74,6 +74,10 @@ export type TenderFormInput = z.infer<typeof tenderFormSchema>;
 export const tenderSubmitIntentSchema = z.enum(["save", "publish"]);
 export type TenderSubmitIntent = z.infer<typeof tenderSubmitIntentSchema>;
 
+export const editTenderOptionsSchema = z.object({
+  confirmCriticalChange: z.boolean().optional(),
+});
+
 export const cancelTenderSchema = z.object({
   reason: z
     .string()
@@ -84,6 +88,7 @@ export const cancelTenderSchema = z.object({
 
 export const tenderListQuerySchema = z.object({
   q: z.string().trim().max(100).optional().catch(undefined),
-  status: z.enum(TENDER_STATUSES).optional().catch(undefined),
+  /** A tender status, or ARCHIVED for the archive tab. */
+  status: z.enum([...TENDER_STATUSES, "ARCHIVED"]).optional().catch(undefined),
   page: z.coerce.number().int().min(1).max(10_000).optional().catch(undefined),
 });

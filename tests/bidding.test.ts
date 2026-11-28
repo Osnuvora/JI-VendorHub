@@ -359,9 +359,9 @@ describe("deadline enforcement and closure", () => {
     const other = await makeTender(HOUR);
     await db.tender.update({ where: { id: other }, data: { status: "CANCELLED", cancelledAt: new Date(), cancellationReason: "test" } });
     await assert.rejects(submitBid(alpha, other, bid()), /cancelled/);
-    const dto = await getVendorTenderDetail(alpha.vendorProfileId, other);
-    assert.equal(dto?.bidState, "TENDER_CANCELLED");
-    assert.equal(dto?.documents.length, 0);
+    // Cancelled tenders are no longer visible to vendors at all.
+    assert.equal(await getVendorTenderDetail(alpha.vendorProfileId, other), null);
+    assert.ok(!(await listVendorTenders(alpha.vendorProfileId)).some((t) => t.tenderId === other));
   });
 
   test("deadline exactly now is rejected", async () => {

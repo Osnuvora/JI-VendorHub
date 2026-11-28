@@ -11,6 +11,7 @@ import { getPublishIssues } from "@/lib/tender-rules";
 import { idField } from "@/lib/validations/common";
 import {
   cancelTenderSchema,
+  editTenderOptionsSchema,
   tenderFormSchema,
   tenderSubmitIntentSchema,
   type TenderFormInput,
@@ -19,6 +20,9 @@ import {
 import { ActionError, isUniqueViolation, parseInput, runAction } from "@/server/action-utils";
 import { recordAudit } from "@/server/audit";
 import { createNotifications, bidderVendorUsers } from "@/server/notifications/core";
+import { ensureDueTendersClosed } from "@/server/tenders/closure";
+import { editTender } from "@/server/tenders/editing";
+import { archiveTender, deleteTender, restoreTender } from "@/server/tenders/lifecycle";
 import type { ActionResult } from "@/types";
 
 type Tx = Prisma.TransactionClient;
@@ -67,8 +71,10 @@ async function publishInTx(tx: Tx, tenderId: string, actorId: string) {
       requiredDeliveryDate: true,
       publicationDate: true,
       bidDeadline: true,
+      archivedAt: true,
     },
   });
+  if (tender.archivedAt) throw new ActionError("Restore this tender from the archive before publishing it.");
   if (tender.status !== "DRAFT") throw new ActionError("Only draft tenders can be published.");
 
   const issues = getPublishIssues(tender);
@@ -78,7 +84,7 @@ async function publishInTx(tx: Tx, tenderId: string, actorId: string) {
 
   const now = new Date();
   const updated = await tx.tender.updateMany({
-    where: { id: tenderId, status: "DRAFT" },
+    where: { id: tenderId, status: "DRAFT", archivedAt: null },
     data: {
       status: "PUBLISHED",
       publishedAt: now,
@@ -141,49 +147,32 @@ export async function createTenderAction(
   });
 }
 
+/**
+ * Edit a draft, or a published tender while bidding is open. The rules live in
+ * src/server/tenders/editing.ts; `confirmCriticalChange` is only sent after the
+ * admin confirms changing key terms of a tender that already has sealed bids.
+ */
 export async function updateTenderAction(
   tenderId: string,
   input: TenderFormInput,
   intent: TenderSubmitIntent,
+  options: { confirmCriticalChange?: boolean } = {},
 ): Promise<ActionResult> {
   return runAction(async () => {
     const admin = await assertAdmin();
     const id = parseInput(idField, tenderId);
     const values = parseInput(tenderFormSchema, input);
     const mode = parseInput(tenderSubmitIntentSchema, intent);
+    const { confirmCriticalChange } = parseInput(editTenderOptionsSchema, options);
+    await ensureDueTendersClosed();
 
-    const existing = await db.tender.findUnique({ where: { id }, select: { status: true, categoryId: true } });
-    if (!existing) throw new ActionError("Tender not found.");
-    if (existing.status !== "DRAFT") throw new ActionError("Only draft tenders can be edited.");
-    await assertCategoryUsable(values.categoryId, existing.categoryId);
+    const result = await editTender(admin, id, values, {
+      confirmCriticalChange,
+      afterUpdate: mode === "publish" ? (tx) => publishInTx(tx, id, admin.id) : undefined,
+    });
 
-    try {
-      await db.$transaction(async (tx) => {
-        const updated = await tx.tender.updateMany({
-          where: { id, status: "DRAFT" },
-          data: { ...toTenderData(values), updatedById: admin.id },
-        });
-        if (updated.count === 0) throw new ActionError("Only draft tenders can be edited.");
-        await recordAudit(
-          {
-            actorId: admin.id,
-            action: "TENDER_UPDATED",
-            entityType: "Tender",
-            entityId: id,
-            summary: `Updated draft tender ${values.referenceNumber}`,
-          },
-          tx,
-        );
-        if (mode === "publish") await publishInTx(tx, id, admin.id);
-      });
-    } catch (error) {
-      if (isUniqueViolation(error, "referenceNumber")) {
-        throw new ActionError("Reference number already exists.", DUPLICATE_REF);
-      }
-      throw error;
-    }
-
-    redirect(`/admin/tenders/${id}?saved=${mode === "publish" ? "published" : "draft"}`);
+    const saved = mode === "publish" ? "published" : result.status === "DRAFT" ? "draft" : "updated";
+    redirect(`/admin/tenders/${id}?saved=${saved}`);
   });
 }
 
@@ -206,7 +195,7 @@ export async function cancelTenderAction(tenderId: string, input: { reason: stri
     await db.$transaction(async (tx) => {
       const updated = await tx.tender.updateMany({
         // Awarded tenders are final; drafts, open and closed tenders can be cancelled.
-        where: { id, status: { in: ["DRAFT", "PUBLISHED", "CLOSED"] } },
+        where: { id, status: { in: ["DRAFT", "PUBLISHED", "CLOSED"] }, archivedAt: null },
         data: {
           status: "CANCELLED",
           cancelledAt: new Date(),
@@ -238,7 +227,7 @@ export async function cancelTenderAction(tenderId: string, input: { reason: stri
           type: "TENDER_CANCELLED" as const,
           title: "Tender cancelled",
           body: `${tender.referenceNumber} — ${tender.title} has been cancelled by the procurement office.`,
-          href: `/vendor/tenders/${id}`,
+          href: "/vendor/tenders",
           dedupeKey: `cancelled:${id}:${v.userId}`,
         })),
       );
@@ -246,5 +235,42 @@ export async function cancelTenderAction(tenderId: string, input: { reason: stri
 
     refresh();
     return { ok: true, message: "Tender cancelled." };
+  });
+}
+
+/** Archive a finished tender: hidden from vendors and the main list, record kept. */
+export async function archiveTenderAction(tenderId: string): Promise<ActionResult> {
+  return runAction(async () => {
+    const admin = await assertAdmin();
+    const id = parseInput(idField, tenderId);
+    // Close tenders whose deadline has passed so the archive rules see the real status.
+    await ensureDueTendersClosed();
+    const { referenceNumber } = await archiveTender(admin, id);
+    refresh();
+    return { ok: true, message: `Tender ${referenceNumber} archived.` };
+  });
+}
+
+export async function restoreTenderAction(tenderId: string): Promise<ActionResult> {
+  return runAction(async () => {
+    const admin = await assertAdmin();
+    const id = parseInput(idField, tenderId);
+    const { referenceNumber } = await restoreTender(admin, id);
+    refresh();
+    return { ok: true, message: `Tender ${referenceNumber} restored.` };
+  });
+}
+
+/**
+ * Permanently delete a tender that never reached vendors. Blocked (with a
+ * recommendation to archive) when bids, an award, a work order or publication
+ * history exist. The client navigates away after success, so no refresh here.
+ */
+export async function deleteTenderAction(tenderId: string): Promise<ActionResult> {
+  return runAction(async () => {
+    const admin = await assertAdmin();
+    const id = parseInput(idField, tenderId);
+    const { referenceNumber } = await deleteTender(admin, id);
+    return { ok: true, message: `Tender ${referenceNumber} deleted.` };
   });
 }

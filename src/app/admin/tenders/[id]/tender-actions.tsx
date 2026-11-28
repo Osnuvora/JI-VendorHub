@@ -12,10 +12,13 @@ export function TenderActions({
   tenderId,
   status,
   canPublish,
+  canEdit,
 }: {
   tenderId: string;
   status: TenderStatusValue;
   canPublish: boolean;
+  /** Server-computed: draft, or published with bidding still open. */
+  canEdit: boolean;
 }) {
   if (status === "CANCELLED" || status === "AWARDED") return null;
 
@@ -38,11 +41,13 @@ export function TenderActions({
         reason={{ label: "Reason for cancellation", required: true, placeholder: "e.g. Requirement withdrawn" }}
         onConfirm={(reason) => cancelTenderAction(tenderId, { reason })}
       />
+      {canEdit ? (
+        <Link href={`/admin/tenders/${tenderId}/edit`} className={buttonVariants({ variant: "outline" })}>
+          <PencilLine /> Edit
+        </Link>
+      ) : null}
       {status === "DRAFT" ? (
         <>
-          <Link href={`/admin/tenders/${tenderId}/edit`} className={buttonVariants({ variant: "outline" })}>
-            <PencilLine /> Edit
-          </Link>
           <ConfirmDialog
             trigger={
               <Button disabled={!canPublish}>

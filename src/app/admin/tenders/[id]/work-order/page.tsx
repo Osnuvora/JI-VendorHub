@@ -25,6 +25,7 @@ export default async function NewWorkOrderPage({ params }: PageProps<"/admin/ten
     select: {
       id: true,
       status: true,
+      archivedAt: true,
       title: true,
       referenceNumber: true,
       quantity: true,
@@ -41,7 +42,7 @@ export default async function NewWorkOrderPage({ params }: PageProps<"/admin/ten
   });
   if (!tender) notFound();
   if (tender.award?.workOrder) redirect(`/admin/work-orders/${tender.award.workOrder.id}`);
-  if (tender.status !== "AWARDED" || !tender.award) redirect(`/admin/tenders/${id}`);
+  if (tender.status !== "AWARDED" || !tender.award || tender.archivedAt) redirect(`/admin/tenders/${id}`);
 
   const now = await getDbNow();
   const v = tender.award.bidVersion;

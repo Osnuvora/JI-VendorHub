@@ -31,10 +31,15 @@ async function isEligibleVendor(vendorProfileId: string): Promise<boolean> {
   return v !== null;
 }
 
-/** Published at least once and past its publication date (never drafts). */
+/**
+ * Published at least once and past its publication date. Never drafts, never
+ * cancelled tenders and never archived tenders — those are invisible to
+ * vendors everywhere (lists, dashboard, detail URL), even to past bidders.
+ */
 function publishedTenderWhere(now: Date): Prisma.TenderWhereInput {
   return {
-    status: { in: ["PUBLISHED", "CLOSED", "AWARDED", "CANCELLED"] },
+    status: { in: ["PUBLISHED", "CLOSED", "AWARDED"] },
+    archivedAt: null,
     publishedAt: { not: null },
     OR: [{ publicationDate: null }, { publicationDate: { lte: now } }],
   };
@@ -59,8 +64,9 @@ function outcomeFor(award: { vendorId: string } | null, vendorProfileId: string)
 }
 
 /**
- * Tenders listed for a vendor: every tender open for bidding, plus closed,
- * awarded or cancelled tenders on which the caller placed a bid.
+ * Tenders listed for a vendor: every tender open for bidding, plus closed or
+ * awarded tenders on which the caller placed a bid (their own bid history).
+ * Cancelled and archived tenders are never listed.
  * `now` should be the database clock (see src/server/clock.ts).
  */
 export async function listVendorTenders(vendorProfileId: string, now: Date = new Date()): Promise<VendorTenderListItemDTO[]> {
@@ -176,7 +182,8 @@ function toVersionDTO(v: {
 
 /**
  * The caller's view of one published tender, or null when it does not exist,
- * is a draft / not yet published, or the caller is not an eligible vendor.
+ * is a draft / not yet published, is cancelled or archived, or the caller is
+ * not an eligible vendor.
  */
 export async function getVendorTenderDetail(
   vendorProfileId: string,
