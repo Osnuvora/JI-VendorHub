@@ -38,6 +38,16 @@ export const VENDOR_BID_STATES = [
 export type VendorBidState = (typeof VENDOR_BID_STATES)[number];
 export type VendorOutcome = "AWARDED" | "NOT_SELECTED" | null;
 
+/** Days a published tender is flagged "New" for vendors. */
+export const NEW_TENDER_DAYS = 3;
+
+/** True when the tender went live within the last NEW_TENDER_DAYS. */
+export function isNewlyPublished(publishedAt: Date | null, now: Date = new Date()): boolean {
+  if (!publishedAt) return false;
+  const age = now.getTime() - publishedAt.getTime();
+  return age >= 0 && age < NEW_TENDER_DAYS * 24 * 3600 * 1000;
+}
+
 export function vendorBidState(input: {
   tenderStatus: TenderStatusValue;
   versionCount: number;

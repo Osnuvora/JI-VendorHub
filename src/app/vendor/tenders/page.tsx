@@ -5,8 +5,9 @@ import Link from "next/link";
 import { Countdown } from "@/components/bids/countdown";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
-import { BidStateBadge, CategoryChip } from "@/components/shared/status-badge";
+import { BidStateBadge, CategoryChip, NewBadge, TenderStatusBadge } from "@/components/shared/status-badge";
 import { requireVendor } from "@/lib/auth/dal";
+import { isNewlyPublished } from "@/lib/bidding";
 import { formatDateTime } from "@/lib/datetime";
 import { cn } from "@/lib/utils";
 import { listVendorTenders, type VendorTenderListItemDTO } from "@/server/bids/vendor-queries";
@@ -113,6 +114,7 @@ function TenderGroup({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs text-muted-foreground">{t.referenceNumber}</span>
                         <CategoryChip name={t.categoryName} className="h-5 text-[0.7rem]" />
+                        {open && isNewlyPublished(t.publishedAt, now) ? <NewBadge /> : null}
                       </div>
                       <p className="mt-1 truncate font-medium text-foreground group-hover:text-primary">{t.title}</p>
                     </div>
@@ -121,13 +123,14 @@ function TenderGroup({
                         <CalendarClock className="size-3.5 text-muted-foreground" />
                         <span className="tabular">{formatDateTime(t.bidDeadline)}</span>
                       </p>
-                      <p className="mt-0.5 pl-5 text-xs">
+                      <div className="mt-1 pl-5 text-xs">
                         {open && t.bidDeadline ? (
                           <Countdown deadline={t.bidDeadline.toISOString()} serverNow={now.toISOString()} />
                         ) : (
-                          <span className="text-muted-foreground">{t.tenderStatus === "CANCELLED" ? "Cancelled" : "Bidding closed"}</span>
+                          // Effective status: past-deadline tenders read "Bidding closed".
+                          <TenderStatusBadge status={t.tenderStatus} className="h-5 px-2 text-[0.7rem]" />
                         )}
-                      </p>
+                      </div>
                     </div>
                     <div>
                       <BidStateBadge state={t.bidState} />

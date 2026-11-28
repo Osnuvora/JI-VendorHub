@@ -98,6 +98,11 @@ export function WorkOrderStatusBadge({ status, className }: { status: WorkOrderS
   return <Badge s={WORK_ORDER[status]} className={className} />;
 }
 
+/** Marks a tender published in the last few days. */
+export function NewBadge({ className }: { className?: string }) {
+  return <Badge s={style("New", "info")} className={cn("h-5 px-2 text-[0.7rem]", className)} />;
+}
+
 export function CategoryChip({ name, className }: { name: string; className?: string }) {
   return (
     <span

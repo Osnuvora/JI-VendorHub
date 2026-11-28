@@ -59,11 +59,12 @@ export default async function AdminDashboardPage() {
         />
         <StatCard
           label="Tender records"
-          value={stats.totalTenders}
+          value={stats.publishedTenders}
+          valueLabel="open"
           icon={FileText}
           tone="blue"
           href="/admin/tenders"
-          hint={`${stats.publishedTenders} open · ${stats.closedTenders} awaiting award · ${stats.awardedTenders} awarded`}
+          hint={`${stats.totalTenders} total · ${stats.closedTenders} awaiting award · ${stats.awardedTenders} awarded`}
         />
       </div>
 

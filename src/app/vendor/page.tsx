@@ -2,7 +2,8 @@ import { ArrowRight, Check, Gavel, Mail, MapPin, Phone, Receipt } from "lucide-r
 
 import { Countdown } from "@/components/bids/countdown";
 import { EmptyState } from "@/components/shared/empty-state";
-import { BidStateBadge } from "@/components/shared/status-badge";
+import { BidStateBadge, NewBadge } from "@/components/shared/status-badge";
+import { isNewlyPublished } from "@/lib/bidding";
 import { formatDateTime } from "@/lib/datetime";
 import { getVendorBiddingSummary } from "@/server/bids/vendor-queries";
 import { VendorWorkOrderList } from "@/components/work-orders/vendor-work-order-list";
@@ -33,6 +34,10 @@ export default async function VendorDashboardPage() {
   const now = await getDbNow();
   const bidding = profile.status === "APPROVED" ? await getVendorBiddingSummary(vendor.vendorProfileId, now) : null;
   const openTenders = bidding?.openCount ?? 0;
+  // Newest first, so freshly published tenders are seen straight away.
+  const openItems = (bidding?.items ?? [])
+    .filter((i) => i.tenderStatus === "PUBLISHED")
+    .sort((a, b) => (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
   const workOrders = profile.status === "APPROVED" ? await listVendorWorkOrders(vendor.vendorProfileId) : [];
 
   const completion = profileCompletion({
@@ -56,6 +61,63 @@ export default async function VendorDashboardPage() {
         reviewedAt={profile.reviewedAt}
         openTenders={openTenders}
       />
+
+      {bidding ? (
+        <SectionCard
+          className="mt-6"
+          title="Open tenders"
+          description="Tenders open for your bid right now"
+          flush
+          action={
+            <Link href="/vendor/tenders" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+              All tenders <ArrowRight />
+            </Link>
+          }
+        >
+          <dl className="grid grid-cols-3 divide-x border-b text-center">
+            {[
+              { label: "Open for bidding", value: bidding.openCount, primary: true },
+              { label: "Awaiting your bid", value: bidding.awaitingBid },
+              { label: "Awarded", value: bidding.awarded },
+            ].map((s) => (
+              <div key={s.label} className="flex flex-col justify-end px-2 py-4">
+                <dd className={cn("font-semibold tabular", s.primary ? "text-4xl text-primary" : "text-2xl")}>{s.value}</dd>
+                <dt className={cn("mt-0.5 text-xs", s.primary ? "font-medium text-foreground" : "text-muted-foreground")}>{s.label}</dt>
+              </div>
+            ))}
+          </dl>
+          {openItems.length === 0 ? (
+            <EmptyState icon={Gavel} title="No open tenders" description="New tenders appear here as soon as they are published." className="py-8" />
+          ) : (
+            <ul className="divide-y">
+              {openItems.slice(0, 5).map((t) => (
+                <li key={t.tenderId}>
+                  <Link href={`/vendor/tenders/${t.tenderId}`} className="block px-5 py-3.5 transition-colors hover:bg-muted/40 sm:px-6">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-2 text-sm font-medium">
+                          <span className="truncate">{t.title}</span>
+                          {isNewlyPublished(t.publishedAt, now) ? <NewBadge /> : null}
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          Closes {formatDateTime(t.bidDeadline)} ·{" "}
+                          {t.bidDeadline ? <Countdown deadline={t.bidDeadline.toISOString()} serverNow={now.toISOString()} /> : null}
+                        </p>
+                      </div>
+                      <BidStateBadge state={t.bidState} className="shrink-0" />
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {openItems.length > 5 ? (
+            <Link href="/vendor/tenders" className="block border-t px-5 py-3 text-center text-sm font-medium text-primary hover:bg-muted/40 sm:px-6">
+              View all {openItems.length} open tenders
+            </Link>
+          ) : null}
+        </SectionCard>
+      ) : null}
 
       {workOrders.length > 0 ? (
         <SectionCard
@@ -140,57 +202,6 @@ export default async function VendorDashboardPage() {
               ))}
             </ul>
           </SectionCard>
-
-          {bidding ? (
-            <SectionCard
-              title="Bidding"
-              description="Open tenders and your bids"
-              flush
-              action={
-                <Link href="/vendor/tenders" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-                  All <ArrowRight />
-                </Link>
-              }
-            >
-              <dl className="grid grid-cols-3 divide-x border-b text-center">
-                {[
-                  { label: "Open", value: bidding.openCount },
-                  { label: "Awaiting your bid", value: bidding.awaitingBid },
-                  { label: "Awarded", value: bidding.awarded },
-                ].map((s) => (
-                  <div key={s.label} className="px-2 py-4">
-                    <dd className="text-2xl font-semibold tabular">{s.value}</dd>
-                    <dt className="mt-0.5 text-xs text-muted-foreground">{s.label}</dt>
-                  </div>
-                ))}
-              </dl>
-              {bidding.items.filter((i) => i.tenderStatus === "PUBLISHED").length === 0 ? (
-                <EmptyState icon={Gavel} title="No open tenders" description="New tenders appear here as soon as they are published." className="py-8" />
-              ) : (
-                <ul className="divide-y">
-                  {bidding.items
-                    .filter((i) => i.tenderStatus === "PUBLISHED")
-                    .slice(0, 4)
-                    .map((t) => (
-                      <li key={t.tenderId}>
-                        <Link href={`/vendor/tenders/${t.tenderId}`} className="block px-5 py-3.5 transition-colors hover:bg-muted/40 sm:px-6">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-medium">{t.title}</p>
-                              <p className="mt-0.5 text-xs text-muted-foreground">
-                                Closes {formatDateTime(t.bidDeadline)} ·{" "}
-                                {t.bidDeadline ? <Countdown deadline={t.bidDeadline.toISOString()} serverNow={now.toISOString()} /> : null}
-                              </p>
-                            </div>
-                            <BidStateBadge state={t.bidState} className="shrink-0" />
-                          </div>
-                        </Link>
-                      </li>
-                    ))}
-                </ul>
-              )}
-            </SectionCard>
-          ) : null}
         </div>
       </div>
     </>

@@ -16,11 +16,14 @@ export function StatCard({
   value,
   icon: Icon,
   tone = "neutral",
+  valueLabel,
   hint,
   href,
 }: {
   label: string;
   value: number | string;
+  /** Small word after the value, e.g. "open". */
+  valueLabel?: string;
   icon: LucideIcon;
   tone?: keyof typeof tones;
   hint?: ReactNode;
@@ -34,7 +37,11 @@ export function StatCard({
           <Icon className="size-[1.1rem]" />
         </span>
       </div>
-      <p className="mt-3 text-3xl font-semibold tracking-tight text-foreground tabular">{value}</p>
+      <p className="mt-3 text-3xl font-semibold tracking-tight text-foreground tabular">
+        {value}
+        {valueLabel ? " " : null}
+        {valueLabel ? <span className="ml-0.5 text-sm font-medium tracking-normal text-muted-foreground">{valueLabel}</span> : null}
+      </p>
       {hint ? <p className="mt-1.5 text-xs text-muted-foreground">{hint}</p> : null}
     </>
   );
